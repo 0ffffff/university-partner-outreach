@@ -23,23 +23,26 @@ Works with Cursor, Claude Code, Codex, and other tools that load `SKILL.md` skil
 Copy the block below into Claude Code, Codex, Cursor, or similar. Tell it where you want the skill (personal vs this project) if you care; otherwise it picks a sensible default for the tool it’s running in.
 
 ```text
-Install the university-partner-outreach agent skill from
+Install the university-partner-outreach agent skills from
 https://github.com/0ffffff/university-partner-outreach
 
-1. Clone or sparse-checkout that repo (or download the skills/university-partner-outreach folder).
+1. Clone or sparse-checkout that repo (or download the skills/ folder).
 2. Detect which tool you are (Claude Code, Cursor, Codex, Copilot, OpenCode, or other).
-3. Copy skills/university-partner-outreach/ (SKILL.md plus references/ and scripts/) into the correct skills directory for this tool:
-   - Claude Code personal: ~/.claude/skills/university-partner-outreach/
-   - Claude Code project:  .claude/skills/university-partner-outreach/
-   - Cursor personal:      ~/.cursor/skills/university-partner-outreach/
-   - Cursor project:       .cursor/skills/university-partner-outreach/ (also accepts .agents/skills/)
-   - Codex user:           ~/.agents/skills/university-partner-outreach/ (or ~/.codex/skills/)
-   - Codex repo:           .agents/skills/university-partner-outreach/
-   - Copilot personal:     ~/.copilot/skills/university-partner-outreach/
-   - Copilot project:      .github/skills/university-partner-outreach/
+3. Copy both skill folders into the correct skills directory for this tool:
+   - skills/university-partner-outreach/ (per-company research)
+   - skills/university-partner-outreach-campaign/ (batch orchestration + registry)
+   Destination examples:
+   - Claude Code personal: ~/.claude/skills/university-partner-outreach/ and ~/.claude/skills/university-partner-outreach-campaign/
+   - Claude Code project:  .claude/skills/university-partner-outreach/ and .claude/skills/university-partner-outreach-campaign/
+   - Cursor personal:      ~/.cursor/skills/university-partner-outreach/ and ~/.cursor/skills/university-partner-outreach-campaign/
+   - Cursor project:       .cursor/skills/ or .agents/skills/ (same two folder names)
+   - Codex user:           ~/.agents/skills/ or ~/.codex/skills/
+   - Codex repo:           .agents/skills/
+   - Copilot personal:     ~/.copilot/skills/
+   - Copilot project:      .github/skills/
    - OpenCode:             ~/.agents/skills/ or .agents/skills/ (also ~/.config/opencode/skills/)
    Prefer personal install unless I say this is for one repo only.
-4. Confirm the install path exists and contains SKILL.md. Tell me the path and how to invoke the skill.
+4. Confirm both install paths exist and each contains SKILL.md. Tell me the paths and how to invoke each skill.
 5. Do not modify the skill contents unless I ask.
 ```
 
@@ -62,6 +65,7 @@ This repo exposes both folders via symlinks under `.agents/skills/`, `.claude/sk
 git clone https://github.com/0ffffff/university-partner-outreach.git
 # pick one destination for your tool, e.g. Claude Code personal:
 cp -R university-partner-outreach/skills/university-partner-outreach ~/.claude/skills/university-partner-outreach
+cp -R university-partner-outreach/skills/university-partner-outreach-campaign ~/.claude/skills/university-partner-outreach-campaign
 ```
 
 Restart or start a new agent chat if the skill does not appear immediately.
