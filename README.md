@@ -50,10 +50,11 @@ More detail (manual paths, repo layout): [INSTALL.md](INSTALL.md).
 Clone and open this folder in your coding agent. Canonical skill files live at:
 
 ```text
-skills/university-partner-outreach/
+skills/university-partner-outreach/          # per-company research
+skills/university-partner-outreach-campaign/  # batch orchestration + registry
 ```
 
-This repo also exposes the same folder via symlinks under `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` so Cursor, Claude Code, and Codex can auto-discover it.
+This repo exposes both folders via symlinks under `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` so Cursor, Claude Code, and Codex can auto-discover them.
 
 ### Option C — manual copy
 
@@ -87,7 +88,7 @@ The campaign agent will:
 2. Discover or accept a company list.
 3. Skip companies already researched for this org (stored in `outreach-registry/`).
 4. Fan out one Cursor Agent per company via `orchestrate-outreach.sh`.
-5. Return a folder like `outreach-final-csvs-<timestamp>/` with one CSV per company.
+5. Return a folder like `outreach-final-csvs-<timestamp>/` with one slugified CSV per company (e.g. `Back Market` → `back_market.csv`; the `Company Name` column inside the CSV still uses the display name).
 
 Manual orchestration (when you already have a company list):
 
@@ -96,8 +97,10 @@ Manual orchestration (when you already have a company list):
   --org "cycberkeley.org consulting, marketing..." \
   --rows 100 \
   --jobs 3 \
-  Stripe Airbnb
+  "Back Market" Stripe
 ```
+
+Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Past runs are tracked in `outreach-registry/` (gitignored).
 
 Dry run (no agents launched):
 

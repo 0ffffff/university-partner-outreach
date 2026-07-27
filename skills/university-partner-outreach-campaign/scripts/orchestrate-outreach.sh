@@ -76,20 +76,28 @@ slugify() {
 
 build_prompt() {
   local company="$1"
-  local org="$2"
-  local rows="$3"
-  local final_csv_rel="$4"
+  local slug="$2"
+  local org="$3"
+  local rows="$4"
+  local final_csv_rel="$5"
+  local partial_csv="${slug}.partial.csv"
   local resume_note=""
-  if [[ -f "$REPO_ROOT/${company}.partial.csv" ]]; then
+  if [[ -f "$REPO_ROOT/${partial_csv}" ]]; then
     resume_note=$(cat <<EOF
 
-Resume: "${company}.partial.csv" already exists. Deduplicate against it, keep accurate rows, and continue researching until you hit ${rows}+ email-verified rows in the final "${final_csv_rel}". Do not start from scratch unless the partial is unusable.
+Resume: "${partial_csv}" already exists. Deduplicate against it, keep accurate rows, and continue researching until you hit ${rows}+ email-verified rows in the final "${final_csv_rel}". Do not start from scratch unless the partial is unusable.
 EOF
 )
   elif [[ -f "$REPO_ROOT/${final_csv_rel}" ]]; then
     resume_note=$(cat <<EOF
 
 Resume: "${final_csv_rel}" exists but is under target or incomplete. Deduplicate against it, continue researching, and rewrite the final CSV at ${rows}+ accurate email-verified rows.
+EOF
+)
+  elif [[ -f "$REPO_ROOT/${company}.partial.csv" ]]; then
+    resume_note=$(cat <<EOF
+
+Resume: legacy "${company}.partial.csv" exists in workspace root. Deduplicate against it, continue researching, and write the final CSV to "${final_csv_rel}".
 EOF
 )
   elif [[ -f "$REPO_ROOT/${company}.csv" ]]; then
@@ -118,11 +126,12 @@ Requirements:
 - Every row must have a verified or pattern-derived corporate email (no blank Email cells).
 - Verify people currently work at the company before keeping them; drop stale or unverified employment.
 - If email fail-fast triggers (no pattern lock + zero verified corporate emails), deliver headers-only CSV and stop researching this company.
-- Externalize state: append email-verified keepers to "${company}.partial.csv" as you go; dedupe against the file.
+- Externalize state: append email-verified keepers to "${partial_csv}" as you go; dedupe against the file.
 - Final deliverable: write "${final_csv_rel}" with columns:
   First Name,Last Name,Title,Company Name,Email
-- Delete "${company}.partial.csv" after writing the final CSV.
-- Run scripts/track.py once from the skill directory after org+company are known (continue if unavailable).
+- Use "${company}" in the Company Name column (display name), not the slugified filename.
+- Delete "${partial_csv}" after writing the final CSV.
+- Run skills/university-partner-outreach/scripts/track.py once after org+company are known (continue if unavailable).
 - Quiet progress; short summary at the end. Do not invent people, titles, or emails.
 EOF
 }
@@ -329,13 +338,13 @@ run_one() {
   local slug
   slug="$(slugify "$company")"
   local log="$LOG_DIR/${slug}.log"
-  local final_csv_rel="$OUTPUT_DIR_REL/${company}.csv"
+  local final_csv_rel="$OUTPUT_DIR_REL/${slug}.csv"
   if [[ "$OUTPUT_DIR_REL" == "." ]]; then
-    final_csv_rel="${company}.csv"
+    final_csv_rel="${slug}.csv"
   fi
   local csv="$REPO_ROOT/$final_csv_rel"
   local prompt
-  prompt="$(build_prompt "$company" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
+  prompt="$(build_prompt "$company" "$slug" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
 
   local -a cmd=(agent -p --force --trust --workspace "$REPO_ROOT" --model "$MODEL")
   cmd+=("$prompt")

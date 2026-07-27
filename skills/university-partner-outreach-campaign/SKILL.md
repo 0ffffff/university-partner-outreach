@@ -97,8 +97,9 @@ bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh
 Or pass companies as positional args. The orchestrator:
 
 - Launches one `agent -p` per company (concurrency via `--jobs`)
-- Writes final CSVs to `--output-dir` only (`{Company Name}.csv` per company)
-- Keeps `{Company Name}.partial.csv` in workspace root for resume/dedupe
+- Writes final CSVs to `--output-dir` using slugified filenames (e.g. `Back Market` → `back_market.csv`)
+- Keeps `{slug}.partial.csv` in workspace root for resume/dedupe (e.g. `back_market.partial.csv`)
+- Uses the real company display name in the CSV `Company Name` column
 - Records each result in the registry automatically
 - Exits non-zero if any company failed, but still records all results
 
@@ -156,7 +157,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 | Org gate for the whole batch | Org gate for a single company (skipped when orchestrator provides org) |
 | Discover / filter companies | Research one company |
 | Run orchestrator | Execute research workflow |
-| Return output folder | Write one `{Company Name}.csv` |
+| Return output folder | Write one slugified CSV (e.g. `stripe.csv`; `Company Name` column uses display name) |
 
 ## References
 
