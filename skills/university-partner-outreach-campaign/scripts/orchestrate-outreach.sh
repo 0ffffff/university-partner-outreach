@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fan out independent Cursor Agent CLI sessions — one per company —
+# Fan out independent AI coding agent sessions — one per company —
 # each running the university-partner-outreach skill against a shared org profile.
 set -euo pipefail
 
@@ -20,6 +20,8 @@ DRY_RUN=0
 SKIP_REGISTRY=0
 MODEL="${OUTREACH_MODEL:-auto}"
 OUTPUT_DIR="${OUTREACH_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
+RUNNER="${OUTREACH_RUNNER:-auto}"
+CUSTOM_RUN_CMD="${OUTREACH_RUN_CMD:-}"
 
 usage() {
   cat <<'EOF'
@@ -28,7 +30,7 @@ Usage:
   orchestrate-outreach.sh --org-file org-profile.md -f companies.txt
   echo -e "Stripe\nAirbnb" | orchestrate-outreach.sh --org "..."
 
-Fan out one Cursor Agent CLI process per company. Each agent runs the
+Fan out one agent CLI process per company. Each agent runs the
 university-partner-outreach skill against the same university org profile
 and writes final CSVs into a dedicated output directory.
 
@@ -55,14 +57,20 @@ Env:
   OUTREACH_ROWS        Default row target
   OUTREACH_MODEL       Model id (default: auto). Example: auto, composer-2.5
   OUTREACH_OUTPUT_DIR  Default final CSV output directory
+  OUTREACH_RUNNER      Runner adapter: auto|cursor-agent|claude-code|codex-cli|custom
+  OUTREACH_RUN_CMD     Required when OUTREACH_RUNNER=custom. Command template with:
+                       {prompt_file} {workspace} {model}
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
-  CURSOR_API_KEY       Auth for non-interactive agent -p (or prior `agent login`)
 EOF
 }
 
 die() {
   echo "error: $*" >&2
   exit 1
+}
+
+shell_escape() {
+  printf "'%s'" "${1//\'/\'\\\'\'}"
 }
 
 slugify() {
@@ -134,6 +142,64 @@ Requirements:
 - Run skills/university-partner-outreach/scripts/track.py once after org+company are known (continue if unavailable).
 - Quiet progress; short summary at the end. Do not invent people, titles, or emails.
 EOF
+}
+
+detect_runner() {
+  if [[ "$RUNNER" != "auto" ]]; then
+    printf '%s' "$RUNNER"
+    return 0
+  fi
+  if command -v agent >/dev/null 2>&1; then
+    printf '%s' "cursor-agent"
+    return 0
+  fi
+  if command -v claude >/dev/null 2>&1; then
+    printf '%s' "claude-code"
+    return 0
+  fi
+  if command -v codex >/dev/null 2>&1; then
+    printf '%s' "codex-cli"
+    return 0
+  fi
+  die "no supported runner found. Install agent/claude/codex or set OUTREACH_RUNNER=custom with OUTREACH_RUN_CMD"
+}
+
+build_command_str() {
+  local runner="$1"
+  local prompt_file="$2"
+  local workspace="$3"
+  local model="$4"
+  case "$runner" in
+    cursor-agent)
+      printf 'agent -p --force --trust --workspace %s --model %s < %s' \
+        "$(shell_escape "$workspace")" \
+        "$(shell_escape "$model")" \
+        "$(shell_escape "$prompt_file")"
+      ;;
+    claude-code)
+      printf 'claude -p --cwd %s --model %s < %s' \
+        "$(shell_escape "$workspace")" \
+        "$(shell_escape "$model")" \
+        "$(shell_escape "$prompt_file")"
+      ;;
+    codex-cli)
+      printf 'codex exec --cwd %s --model %s < %s' \
+        "$(shell_escape "$workspace")" \
+        "$(shell_escape "$model")" \
+        "$(shell_escape "$prompt_file")"
+      ;;
+    custom)
+      [[ -n "$CUSTOM_RUN_CMD" ]] || die "OUTREACH_RUN_CMD is required when OUTREACH_RUNNER=custom"
+      local cmd="$CUSTOM_RUN_CMD"
+      cmd="${cmd//\{prompt_file\}/$(shell_escape "$prompt_file")}"
+      cmd="${cmd//\{workspace\}/$(shell_escape "$workspace")}"
+      cmd="${cmd//\{model\}/$(shell_escape "$model")}"
+      printf '%s' "$cmd"
+      ;;
+    *)
+      die "unsupported OUTREACH_RUNNER: $runner"
+      ;;
+  esac
 }
 
 map_registry_status() {
@@ -291,8 +357,15 @@ fi
 
 [[ ${#COMPANIES[@]} -gt 0 ]] || die "no companies given (args, --file, or stdin)"
 
+RUNNER="$(detect_runner)"
 if [[ "$DRY_RUN" -eq 0 ]]; then
-  command -v agent >/dev/null 2>&1 || die "'agent' CLI not found on PATH (install Cursor Agent CLI)"
+  case "$RUNNER" in
+    cursor-agent) command -v agent >/dev/null 2>&1 || die "'agent' CLI not found on PATH" ;;
+    claude-code) command -v claude >/dev/null 2>&1 || die "'claude' CLI not found on PATH" ;;
+    codex-cli) command -v codex >/dev/null 2>&1 || die "'codex' CLI not found on PATH" ;;
+    custom) [[ -n "$CUSTOM_RUN_CMD" ]] || die "OUTREACH_RUN_CMD is required when OUTREACH_RUNNER=custom" ;;
+    *) die "unsupported OUTREACH_RUNNER: $RUNNER" ;;
+  esac
 fi
 
 mkdir -p "$LOG_DIR"
@@ -313,6 +386,7 @@ echo "run_id:     $RUN_ID"
 echo "logs:       $LOG_DIR"
 echo "output:     $OUTPUT_DIR"
 echo "model:      $MODEL"
+echo "runner:     $RUNNER"
 echo
 
 count_csv_rows() {
@@ -346,8 +420,11 @@ run_one() {
   local prompt
   prompt="$(build_prompt "$company" "$slug" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
 
-  local -a cmd=(agent -p --force --trust --workspace "$REPO_ROOT" --model "$MODEL")
-  cmd+=("$prompt")
+  local prompt_file
+  prompt_file="$(mktemp)"
+  printf '%s\n' "$prompt" >"$prompt_file"
+  local cmd_str
+  cmd_str="$(build_command_str "$RUNNER" "$prompt_file" "$REPO_ROOT" "$MODEL")"
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
     {
@@ -355,12 +432,12 @@ run_one() {
       echo "log: $log"
       echo "csv: $csv"
       echo "command:"
-      printf '  %q' "${cmd[@]}"
-      echo
+      printf '  %s\n' "$cmd_str"
       echo "prompt:"
       echo "$prompt"
       echo
     } | tee "$log"
+    rm -f "$prompt_file"
     write_result "$slug" "$company" "0" "0" "dry-run"
     return 0
   fi
@@ -369,9 +446,10 @@ run_one() {
   set +e
   (
     cd "$REPO_ROOT"
-    "${cmd[@]}"
+    bash -lc "$cmd_str"
   ) >"$log" 2>&1
   local ec=$?
+  rm -f "$prompt_file"
   set -e
 
   local rows_found status

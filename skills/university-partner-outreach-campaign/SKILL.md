@@ -3,7 +3,7 @@ name: university-partner-outreach-campaign
 description: >-
   Coordinate batch university outreach research across many companies: gather
   org profile and row target, discover or accept a company list, dedupe against
-  past runs per (company, org), fan out one Cursor Agent per company via
+  past runs per (company, org), fan out one coding agent session per company via
   orchestrate-outreach.sh, and return a folder of final CSVs. Use when the user
   wants outreach CSVs for multiple companies, batch generation, company
   discovery (e.g. Liverpool startups, CS companies, fintech), or orchestrated
@@ -96,7 +96,9 @@ bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh
 
 Or pass companies as positional args. The orchestrator:
 
-- Launches one `agent -p` per company (concurrency via `--jobs`)
+- Launches one agent run per company (concurrency via `--jobs`)
+- Uses `OUTREACH_RUNNER` for CLI selection (`auto`, `cursor-agent`, `claude-code`, `codex-cli`, or `custom`)
+- For `custom`, uses `OUTREACH_RUN_CMD` template with `{prompt_file}`, `{workspace}`, `{model}`
 - Writes final CSVs to `--output-dir` using slugified filenames (e.g. `Back Market` → `back_market.csv`)
 - Keeps `{slug}.partial.csv` in workspace root for resume/dedupe (e.g. `back_market.partial.csv`)
 - Uses the real company display name in the CSV `Company Name` column
@@ -133,7 +135,7 @@ Set automatically by the orchestrator after each company run:
 | `successful` | CSV exists, rows ≥ target |
 | `under_target` | CSV exists but rows < target |
 | `email_fail_fast` | CSV missing or headers-only (no data rows) |
-| `agent_failed` | Agent CLI non-zero exit |
+| `agent_failed` | Configured runner process non-zero exit |
 | `missing_csv` | Agent succeeded but no CSV written |
 
 Inspect history:

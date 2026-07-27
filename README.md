@@ -91,7 +91,7 @@ The campaign agent will:
 1. Ask for your university org profile if missing (and confirm row target per company).
 2. Discover or accept a company list.
 3. Skip companies already researched for this org (stored in `outreach-registry/`).
-4. Fan out one Cursor Agent per company via `orchestrate-outreach.sh`.
+4. Fan out one coding-agent run per company via `orchestrate-outreach.sh` using a configurable runner.
 5. Return a folder like `outreach-final-csvs-<timestamp>/` with one slugified CSV per company (e.g. `Back Market` → `back_market.csv`; the `Company Name` column inside the CSV still uses the display name).
 
 Manual orchestration (when you already have a company list):
@@ -105,6 +105,20 @@ Manual orchestration (when you already have a company list):
 ```
 
 Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Past runs are tracked in `outreach-registry/` (gitignored).
+
+Runner selection (platform agnostic):
+
+- Auto-detect: `agent` (Cursor), then `claude`, then `codex`
+- Override with `OUTREACH_RUNNER=cursor-agent|claude-code|codex-cli|custom`
+- For `custom`, provide `OUTREACH_RUN_CMD` with placeholders `{prompt_file}`, `{workspace}`, `{model}`
+
+Example custom runner template:
+
+```bash
+OUTREACH_RUNNER=custom \
+OUTREACH_RUN_CMD='my-agent-cli run --cwd {workspace} --model {model} < {prompt_file}' \
+./scripts/orchestrate-outreach.sh --org "..." Stripe
+```
 
 Dry run (no agents launched):
 

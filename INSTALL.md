@@ -66,6 +66,28 @@ cp -R university-partner-outreach/skills/university-partner-outreach-campaign ~/
 
 After copying, start a new agent session (or restart the tool) if the skills do not show up.
 
+## Campaign runner config (cross-platform)
+
+The campaign orchestrator is CLI-agnostic and supports multiple runners:
+
+- `OUTREACH_RUNNER=auto` (default): tries `agent`, then `claude`, then `codex`
+- Explicit runner: `cursor-agent`, `claude-code`, `codex-cli`
+- Custom runner: `OUTREACH_RUNNER=custom` plus `OUTREACH_RUN_CMD`
+
+`OUTREACH_RUN_CMD` must include these placeholders:
+
+- `{prompt_file}` path to generated prompt text
+- `{workspace}` workspace root
+- `{model}` model id from `OUTREACH_MODEL`
+
+Example:
+
+```bash
+OUTREACH_RUNNER=custom \
+OUTREACH_RUN_CMD='my-agent-cli run --cwd {workspace} --model {model} < {prompt_file}' \
+bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh --org "..." Stripe
+```
+
 ## Using this repo as the working directory
 
 Open the cloned repo in your agent. Symlinks under `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` point at both folders under `skills/`, so discovery works without a separate copy step.
