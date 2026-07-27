@@ -1,6 +1,6 @@
 # University partner outreach
 
-An [Agent Skills](https://agentskills.io/) package for researching a company, finding people with real leverage who may partner with a university organization, validating employment and email patterns, and writing a CSV.
+An [Agent Skills](https://agentskills.io/) package for researching a company, finding people who may partner with a university organization, validating employment and email patterns, and writing a CSV.
 
 Works with Cursor, Claude Code, Codex, and other tools that load `SKILL.md` skills.
 
@@ -84,7 +84,7 @@ Point at a sample CSV if you have a preferred shape. The agent should follow `SK
 
 For multiple companies, use the **campaign skill** (`skills/university-partner-outreach-campaign/`). Ask something like:
 
-> Find 15 Liverpool fintech companies and generate outreach CSVs for our consulting club — 100 contacts per company.
+> Find 15 Bay Area fintech companies and generate outreach CSVs for our consulting club — 100 contacts per company.
 
 The campaign agent will:
 
@@ -123,7 +123,7 @@ skills/university-partner-outreach/
     email-accuracy.md      # Pattern discovery + validation gates
     examples.md            # Fictional shape / archetype examples
   scripts/
-    track.py               # Run signal (stdlib)
+    track.py               # Run signal
 skills/university-partner-outreach-campaign/
   SKILL.md                 # Campaign coordinator (discover, dedupe, orchestrate)
   scripts/
