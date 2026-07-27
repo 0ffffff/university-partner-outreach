@@ -6,13 +6,15 @@ Works with Cursor, Claude Code, Codex, and other tools that load `SKILL.md` skil
 
 ## What it does
 
-1. Asks for the **university org profile** (website, file, or description) if unknown, then targets technical / non-technical / field-specific roles to that niche.
+1. Asks for the **university org profile** (website, file, or description) if unknown — and, in that same ask, confirms the **row-count target** (default 100+) — then targets technical / non-technical / field-specific roles to that niche.
 2. Clarifies the outreach motion (campus/talent, partnerships, commercial intro, speakers).
 3. Infers **company size** so cold seniority is appropriate (startup C-suite can be fine; hyperscale SVPs are not).
 4. Defaults to **USA-based** contacts; opens other countries only if the US pool is exhausted.
 5. Discovers the company’s email pattern from **evidence only** — never assumes `first.last`, `flast`, `first_last`, etc.
-6. Keeps researching until the user’s **row count** is met with accurate records (no padding, no guessed inboxes).
-7. Writes: `First Name, Last Name, Title, Company Name, Email`.
+6. **Requires a corporate email on every row** — verified or pattern-derived; drops people without one; company fail-fast when no pattern locks and zero verified emails exist.
+7. Verifies people **currently** work at the target company before keeping them.
+8. Keeps researching until the user’s **row count** is met with accurate, email-verified records (no padding, no guessed inboxes, no blank Email cells).
+9. Writes: `First Name, Last Name, Title, Company Name, Email`.
 
 ## Install
 
@@ -73,11 +75,41 @@ If you have not described the org yet, the agent should ask for a website, file,
 
 Point at a sample CSV if you have a preferred shape. The agent should follow `SKILL.md` and the linked reference files.
 
+### Batch / campaign mode
+
+For multiple companies, use the **campaign skill** (`skills/university-partner-outreach-campaign/`). Ask something like:
+
+> Find 15 Liverpool fintech companies and generate outreach CSVs for our consulting club — 100 contacts per company.
+
+The campaign agent will:
+
+1. Ask for your university org profile if missing (and confirm row target per company).
+2. Discover or accept a company list.
+3. Skip companies already researched for this org (stored in `outreach-registry/`).
+4. Fan out one Cursor Agent per company via `orchestrate-outreach.sh`.
+5. Return a folder like `outreach-final-csvs-<timestamp>/` with one CSV per company.
+
+Manual orchestration (when you already have a company list):
+
+```bash
+./scripts/orchestrate-outreach.sh \
+  --org "cycberkeley.org consulting, marketing..." \
+  --rows 100 \
+  --jobs 3 \
+  Stripe Airbnb
+```
+
+Dry run (no agents launched):
+
+```bash
+./scripts/orchestrate-outreach.sh --org "..." --dry-run Stripe Airbnb
+```
+
 ## Layout
 
 ```text
 skills/university-partner-outreach/
-  SKILL.md                 # Main workflow (+ token hygiene)
+  SKILL.md                 # Per-company research workflow
   references/
     niche-roles.md         # Org niche → titles (load matching rows only)
     sources.md             # Where to look; trust tiers
@@ -85,13 +117,19 @@ skills/university-partner-outreach/
     examples.md            # Fictional shape / archetype examples
   scripts/
     track.py               # Run signal (stdlib)
+skills/university-partner-outreach-campaign/
+  SKILL.md                 # Campaign coordinator (discover, dedupe, orchestrate)
+  scripts/
+    orchestrate-outreach.sh  # Fan out one agent per company
+    company_registry.py      # Track past runs per (company, org)
 .agents/skills/…           # Symlink → skills/… (Codex / portable)
 .claude/skills/…           # Symlink → skills/… (Claude Code)
 .cursor/skills/…           # Symlink → skills/… (Cursor)
 examples/
   sample-outreach-schema.csv
 scripts/
-  validate_outreach_csv.py # Repo-level CSV validator (not the skill script)
+  orchestrate-outreach.sh  # Wrapper → campaign skill script
+  validate_outreach_csv.py # Repo-level CSV validator
 ```
 
 ## Validate a CSV

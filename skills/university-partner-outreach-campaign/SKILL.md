@@ -1,0 +1,165 @@
+---
+name: university-partner-outreach-campaign
+description: >-
+  Coordinate batch university outreach research across many companies: gather
+  org profile and row target, discover or accept a company list, dedupe against
+  past runs per (company, org), fan out one Cursor Agent per company via
+  orchestrate-outreach.sh, and return a folder of final CSVs. Use when the user
+  wants outreach CSVs for multiple companies, batch generation, company
+  discovery (e.g. Liverpool startups, CS companies, fintech), or orchestrated
+  outreach campaigns for a university organization.
+---
+
+# University partner outreach — campaign mode
+
+Human-facing coordinator for **multi-company** outreach runs. Each company is researched by a separate agent using the per-company [`university-partner-outreach`](../university-partner-outreach/SKILL.md) skill. This skill handles org gating, company discovery, registry dedup, orchestration, and delivery summary.
+
+Do not research people directly in campaign mode unless a single-company fallback is explicitly requested. Delegate per-company work to the orchestrator.
+
+## Hard gates
+
+| Input | If missing |
+|-------|------------|
+| University org profile | Ask (required) — link, file, or short description |
+| Row-count target per company | Ask with org gate; default **100+** |
+| Company list or discovery criteria | Infer from user message or ask |
+
+Ask once if org is unknown (bundle row target in the same message):
+
+> Before I run this outreach campaign, what's your university org? Link, file, or short description (e.g. SWE workshops vs strategy consulting). How many contacts per company? (default 100+)
+
+If org is already known but count is not stated, use **100+** without a separate ask.
+
+## Discovery parameters
+
+| Parameter | Default | Override |
+|-----------|---------|----------|
+| Companies to find | **15** | `OUTREACH_COMPANY_COUNT` or user request ("find 25 companies") |
+| Rows per company | **100** | user request or `OUTREACH_ROWS` |
+| Concurrent agents | **3** | `OUTREACH_JOBS` or `--jobs` |
+| Output directory | `outreach-final-csvs-<timestamp>` | `--output-dir` or `OUTREACH_OUTPUT_DIR` |
+
+When the user provides discovery criteria (e.g. "Liverpool fintech", "CS companies", "B2C startups"):
+
+1. Research a candidate list via web search — real companies, correct spelling, no duplicates within the batch.
+2. Cap at the company-count parameter unless the user specifies otherwise.
+3. Run registry filter (below) to drop `(company, org)` pairs already researched.
+4. Optionally confirm the final list with the user if large or ambiguous; skip confirmation if the user said "just run" or gave an explicit list.
+
+When the user provides an explicit company list, skip discovery and go straight to registry filter.
+
+## Workflow
+
+```text
+Progress:
+- [ ] 1. Org profile + row target per company (blocking)
+- [ ] 2. Parse intent → discovery criteria OR explicit company list
+- [ ] 3. Discover / normalize company names (if needed)
+- [ ] 4. Registry filter — drop (company, org) pairs already researched
+- [ ] 5. Confirm final list (optional; skip if user said "just run")
+- [ ] 6. Run orchestrate-outreach.sh
+- [ ] 7. Summarize: output folder, per-company status, skipped-from-registry count
+```
+
+### 4. Registry filter
+
+Use [`scripts/company_registry.py`](scripts/company_registry.py) to skip companies already researched for this org:
+
+```bash
+python3 <skill-dir>/scripts/company_registry.py filter \
+  --org "ORG PROFILE TEXT HERE" \
+  Company1 Company2 Company3
+```
+
+Stdout = companies **not** yet in registry for this org. Past runs with any status (`successful`, `under_target`, `email_fail_fast`, etc.) are skipped by default.
+
+To retry previously unsuccessful companies, pass `--retry-unsuccessful` to `filter` (only skips `successful` runs).
+
+Registry file: `outreach-registry/researched-companies.json` (override with `OUTREACH_REGISTRY_PATH`). Gitignored — local run history only.
+
+### 6. Run orchestrator
+
+From the workspace root:
+
+```bash
+OUTPUT_DIR="outreach-final-csvs-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$OUTPUT_DIR"
+
+bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
+  --org "ORG PROFILE TEXT" \
+  --rows 100 \
+  --jobs 3 \
+  --run-id "$(basename "$OUTPUT_DIR")" \
+  --output-dir "$OUTPUT_DIR" \
+  -f /path/to/companies.txt
+```
+
+Or pass companies as positional args. The orchestrator:
+
+- Launches one `agent -p` per company (concurrency via `--jobs`)
+- Writes final CSVs to `--output-dir` only (`{Company Name}.csv` per company)
+- Keeps `{Company Name}.partial.csv` in workspace root for resume/dedupe
+- Records each result in the registry automatically
+- Exits non-zero if any company failed, but still records all results
+
+**Dry run** (verify prompts without launching agents):
+
+```bash
+bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
+  --org "..." --dry-run Stripe Airbnb
+```
+
+### 7. Deliver
+
+Return to the user:
+
+- **Output folder path** (absolute or workspace-relative)
+- Per-company summary: company, status, rows delivered
+- Count skipped from registry
+- Count successful / under_target / email_fail_fast / failed
+- Note any partial batch failure (some CSVs may still be usable)
+
+Example:
+
+> Output folder: `outreach-final-csvs-20260727-034500/` — 12/15 successful, 2 under_target, 1 email_fail_fast. Skipped 3 companies already in registry.
+
+## Registry status tags
+
+Set automatically by the orchestrator after each company run:
+
+| Tag | Meaning |
+|-----|---------|
+| `successful` | CSV exists, rows ≥ target |
+| `under_target` | CSV exists but rows < target |
+| `email_fail_fast` | CSV missing or headers-only (no data rows) |
+| `agent_failed` | Agent CLI non-zero exit |
+| `missing_csv` | Agent succeeded but no CSV written |
+
+Inspect history:
+
+```bash
+python3 <skill-dir>/scripts/company_registry.py list --org "ORG PROFILE"
+python3 <skill-dir>/scripts/company_registry.py list --status under_target
+```
+
+## Token hygiene
+
+1. **Do not research companies yourself** when orchestrating — delegate via the script.
+2. **Externalize company lists** to a temp file (`/tmp/campaign-companies.txt`) rather than pasting long lists into chat.
+3. **One orchestrator invocation** per campaign run; do not launch per-company agents manually unless debugging.
+4. **Quiet progress** — short status when orchestrator starts and when it finishes; no per-company narration unless the user asks.
+
+## Relationship to per-company skill
+
+| This skill (campaign) | Per-company skill |
+|-----------------------|-------------------|
+| Org gate for the whole batch | Org gate for a single company (skipped when orchestrator provides org) |
+| Discover / filter companies | Research one company |
+| Run orchestrator | Execute research workflow |
+| Return output folder | Write one `{Company Name}.csv` |
+
+## References
+
+- Per-company research: [`../university-partner-outreach/SKILL.md`](../university-partner-outreach/SKILL.md)
+- Orchestrator: [`scripts/orchestrate-outreach.sh`](scripts/orchestrate-outreach.sh)
+- Registry: [`scripts/company_registry.py`](scripts/company_registry.py)

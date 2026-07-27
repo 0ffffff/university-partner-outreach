@@ -1,0 +1,472 @@
+#!/usr/bin/env bash
+# Fan out independent Cursor Agent CLI sessions — one per company —
+# each running the university-partner-outreach skill against a shared org profile.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+LOG_DIR="$REPO_ROOT/logs/outreach"
+SKILL_PATH=".cursor/skills/university-partner-outreach/SKILL.md"
+REGISTRY_SCRIPT="$SCRIPT_DIR/company_registry.py"
+DEFAULT_OUTPUT_DIR="$REPO_ROOT/outreach-final-csvs-$(date +%Y%m%d-%H%M%S)"
+RUN_ID="$(date +%Y%m%d-%H%M%S)"
+
+ORG_TEXT=""
+ORG_FILE=""
+COMPANIES_FILE=""
+JOBS="${OUTREACH_JOBS:-3}"
+ROWS="${OUTREACH_ROWS:-100}"
+DRY_RUN=0
+SKIP_REGISTRY=0
+MODEL="${OUTREACH_MODEL:-auto}"
+OUTPUT_DIR="${OUTREACH_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  orchestrate-outreach.sh --org "..." Company1 Company2 ...
+  orchestrate-outreach.sh --org-file org-profile.md -f companies.txt
+  echo -e "Stripe\nAirbnb" | orchestrate-outreach.sh --org "..."
+
+Fan out one Cursor Agent CLI process per company. Each agent runs the
+university-partner-outreach skill against the same university org profile
+and writes final CSVs into a dedicated output directory.
+
+Required (one of):
+  --org TEXT           Shared university org profile (link, description, etc.)
+  --org-file PATH      Read org profile from a file
+
+Companies (one or more sources):
+  positional args      Company names
+  -f, --file PATH      One company per line (# comments and blanks skipped)
+  stdin                Same as --file when stdin is not a TTY
+
+Options:
+  -j, --jobs N         Max concurrent agents (default: 3, or OUTREACH_JOBS)
+  --rows N             Target row count per company (default: 100, or OUTREACH_ROWS)
+  --run-id ID          Campaign run id for registry (default: timestamp)
+  --output-dir PATH    Directory for final CSVs (default: ./outreach-final-csvs-<timestamp>)
+  --skip-registry      Do not record results in company_registry.py
+  --dry-run            Print prompts / commands only; do not launch agents
+  -h, --help           Show this help
+
+Env:
+  OUTREACH_JOBS        Default concurrency
+  OUTREACH_ROWS        Default row target
+  OUTREACH_MODEL       Model id (default: auto). Example: auto, composer-2.5
+  OUTREACH_OUTPUT_DIR  Default final CSV output directory
+  OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
+  CURSOR_API_KEY       Auth for non-interactive agent -p (or prior `agent login`)
+EOF
+}
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+slugify() {
+  local s
+  s="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/_/g; s/^_+//; s/_+$//; s/_+/_/g')"
+  if [[ -z "$s" ]]; then
+    s="company"
+  fi
+  printf '%s' "$s"
+}
+
+build_prompt() {
+  local company="$1"
+  local org="$2"
+  local rows="$3"
+  local final_csv_rel="$4"
+  local resume_note=""
+  if [[ -f "$REPO_ROOT/${company}.partial.csv" ]]; then
+    resume_note=$(cat <<EOF
+
+Resume: "${company}.partial.csv" already exists. Deduplicate against it, keep accurate rows, and continue researching until you hit ${rows}+ email-verified rows in the final "${final_csv_rel}". Do not start from scratch unless the partial is unusable.
+EOF
+)
+  elif [[ -f "$REPO_ROOT/${final_csv_rel}" ]]; then
+    resume_note=$(cat <<EOF
+
+Resume: "${final_csv_rel}" exists but is under target or incomplete. Deduplicate against it, continue researching, and rewrite the final CSV at ${rows}+ accurate email-verified rows.
+EOF
+)
+  elif [[ -f "$REPO_ROOT/${company}.csv" ]]; then
+    resume_note=$(cat <<EOF
+
+Resume: legacy "${company}.csv" exists in workspace root. Deduplicate against it, continue researching, and write the updated final CSV to "${final_csv_rel}".
+EOF
+)
+  fi
+  cat <<EOF
+Follow the university-partner-outreach skill in this workspace (${SKILL_PATH}). Read and obey that SKILL.md before researching.
+
+University org profile (already provided — do NOT ask for it again; use this for niche/role targeting):
+---
+${org}
+---
+
+Company to research: ${company}
+Row target: ${rows}+ accurate, email-verified rows (do not stop under target while accurate US, then non-US, candidates with valid emails remain).
+${resume_note}
+Requirements:
+- Tailor titles and keepers to THIS university org's niche, not a generic list.
+- Prefer USA contacts first; other countries only if the US pool is exhausted.
+- Discover email patterns from evidence only (never assume first.last / flast / first_last / etc.).
+- Check subsidiary/parent mail domains before locking patterns or generating addresses.
+- Every row must have a verified or pattern-derived corporate email (no blank Email cells).
+- Verify people currently work at the company before keeping them; drop stale or unverified employment.
+- If email fail-fast triggers (no pattern lock + zero verified corporate emails), deliver headers-only CSV and stop researching this company.
+- Externalize state: append email-verified keepers to "${company}.partial.csv" as you go; dedupe against the file.
+- Final deliverable: write "${final_csv_rel}" with columns:
+  First Name,Last Name,Title,Company Name,Email
+- Delete "${company}.partial.csv" after writing the final CSV.
+- Run scripts/track.py once from the skill directory after org+company are known (continue if unavailable).
+- Quiet progress; short summary at the end. Do not invent people, titles, or emails.
+EOF
+}
+
+map_registry_status() {
+  local status="$1"
+  case "$status" in
+    ok) printf '%s' "successful" ;;
+    under-target) printf '%s' "under_target" ;;
+    email-fail-fast) printf '%s' "email_fail_fast" ;;
+    agent-failed) printf '%s' "agent_failed" ;;
+    missing-csv) printf '%s' "missing_csv" ;;
+    dry-run) printf '%s' "successful" ;;
+    *) printf '%s' "agent_failed" ;;
+  esac
+}
+
+record_registry() {
+  local company="$1"
+  local status="$2"
+  local rows="$3"
+  local csv_rel="$4"
+  [[ "$SKIP_REGISTRY" -eq 1 ]] && return 0
+  [[ "$DRY_RUN" -eq 1 ]] && return 0
+  local registry_status
+  registry_status="$(map_registry_status "$status")"
+  python3 "$REGISTRY_SCRIPT" record \
+    --org "$ORG_TEXT" \
+    --company "$company" \
+    --run-id "$RUN_ID" \
+    --status "$registry_status" \
+    --rows "$rows" \
+    --csv "$csv_rel"
+}
+
+# --- parse args ---
+POSITIONAL=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --org)
+      [[ $# -ge 2 ]] || die "--org requires a value"
+      ORG_TEXT="$2"
+      shift 2
+      ;;
+    --org-file)
+      [[ $# -ge 2 ]] || die "--org-file requires a path"
+      ORG_FILE="$2"
+      shift 2
+      ;;
+    -f|--file)
+      [[ $# -ge 2 ]] || die "--file requires a path"
+      COMPANIES_FILE="$2"
+      shift 2
+      ;;
+    -j|--jobs)
+      [[ $# -ge 2 ]] || die "--jobs requires a number"
+      JOBS="$2"
+      shift 2
+      ;;
+    --rows)
+      [[ $# -ge 2 ]] || die "--rows requires a number"
+      ROWS="$2"
+      shift 2
+      ;;
+    --run-id)
+      [[ $# -ge 2 ]] || die "--run-id requires a value"
+      RUN_ID="$2"
+      shift 2
+      ;;
+    --output-dir)
+      [[ $# -ge 2 ]] || die "--output-dir requires a path"
+      OUTPUT_DIR="$2"
+      shift 2
+      ;;
+    --skip-registry)
+      SKIP_REGISTRY=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --)
+      shift
+      POSITIONAL+=("$@")
+      break
+      ;;
+    -*)
+      die "unknown option: $1 (try --help)"
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+# --- org profile ---
+if [[ -n "$ORG_FILE" ]]; then
+  [[ -f "$ORG_FILE" ]] || die "org file not found: $ORG_FILE"
+  ORG_TEXT="$(cat "$ORG_FILE")"
+fi
+if [[ -z "${ORG_TEXT//[[:space:]]/}" ]]; then
+  die "org profile required: pass --org TEXT or --org-file PATH"
+fi
+
+# --- validate numbers ---
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer (got: $JOBS)"
+[[ "$ROWS" =~ ^[1-9][0-9]*$ ]] || die "--rows must be a positive integer (got: $ROWS)"
+
+# --- collect companies ---
+COMPANIES=()
+add_company_line() {
+  local line="$1"
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line%"${line##*[![:space:]]}"}"
+  [[ -z "$line" ]] && return 0
+  [[ "$line" == \#* ]] && return 0
+  COMPANIES+=("$line")
+}
+
+for c in "${POSITIONAL[@]+"${POSITIONAL[@]}"}"; do
+  add_company_line "$c"
+done
+
+if [[ -n "$COMPANIES_FILE" ]]; then
+  [[ -f "$COMPANIES_FILE" ]] || die "companies file not found: $COMPANIES_FILE"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    add_company_line "$line"
+  done <"$COMPANIES_FILE"
+fi
+
+if [[ ! -t 0 ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    add_company_line "$line"
+  done
+fi
+
+if [[ ${#COMPANIES[@]} -gt 0 ]]; then
+  SEEN_FILE="$(mktemp)"
+  DEDUPED=()
+  for c in "${COMPANIES[@]}"; do
+    key="$(printf '%s' "$c" | tr '[:upper:]' '[:lower:]')"
+    if grep -Fxq -- "$key" "$SEEN_FILE" 2>/dev/null; then
+      continue
+    fi
+    printf '%s\n' "$key" >>"$SEEN_FILE"
+    DEDUPED+=("$c")
+  done
+  COMPANIES=("${DEDUPED[@]}")
+  rm -f "$SEEN_FILE"
+fi
+
+[[ ${#COMPANIES[@]} -gt 0 ]] || die "no companies given (args, --file, or stdin)"
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  command -v agent >/dev/null 2>&1 || die "'agent' CLI not found on PATH (install Cursor Agent CLI)"
+fi
+
+mkdir -p "$LOG_DIR"
+mkdir -p "$OUTPUT_DIR"
+
+case "$OUTPUT_DIR" in
+  "$REPO_ROOT"/*) OUTPUT_DIR_REL="${OUTPUT_DIR#"$REPO_ROOT/"}" ;;
+  "$REPO_ROOT") OUTPUT_DIR_REL="." ;;
+  *) die "--output-dir must be inside workspace: $REPO_ROOT" ;;
+esac
+
+echo "workspace:  $REPO_ROOT"
+echo "org:        ${#ORG_TEXT} chars"
+echo "companies:  ${#COMPANIES[@]}"
+echo "jobs:       $JOBS"
+echo "rows:       ${ROWS}+"
+echo "run_id:     $RUN_ID"
+echo "logs:       $LOG_DIR"
+echo "output:     $OUTPUT_DIR"
+echo "model:      $MODEL"
+echo
+
+count_csv_rows() {
+  local csv="$1"
+  if [[ ! -f "$csv" ]]; then
+    echo 0
+    return
+  fi
+  awk 'NR>1 && NF>0 { c++ } END { print c+0 }' "$csv"
+}
+
+write_result() {
+  local slug="$1"
+  local company="$2"
+  local ec="$3"
+  local rows="$4"
+  local status="$5"
+  printf '%s|%s|%s|%s\n' "$company" "$ec" "$rows" "$status" >"$LOG_DIR/${slug}.result"
+}
+
+run_one() {
+  local company="$1"
+  local slug
+  slug="$(slugify "$company")"
+  local log="$LOG_DIR/${slug}.log"
+  local final_csv_rel="$OUTPUT_DIR_REL/${company}.csv"
+  if [[ "$OUTPUT_DIR_REL" == "." ]]; then
+    final_csv_rel="${company}.csv"
+  fi
+  local csv="$REPO_ROOT/$final_csv_rel"
+  local prompt
+  prompt="$(build_prompt "$company" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
+
+  local -a cmd=(agent -p --force --trust --workspace "$REPO_ROOT" --model "$MODEL")
+  cmd+=("$prompt")
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    {
+      echo "=== DRY RUN: $company ==="
+      echo "log: $log"
+      echo "csv: $csv"
+      echo "command:"
+      printf '  %q' "${cmd[@]}"
+      echo
+      echo "prompt:"
+      echo "$prompt"
+      echo
+    } | tee "$log"
+    write_result "$slug" "$company" "0" "0" "dry-run"
+    return 0
+  fi
+
+  echo "[start] $company  (log: logs/outreach/${slug}.log)"
+  set +e
+  (
+    cd "$REPO_ROOT"
+    "${cmd[@]}"
+  ) >"$log" 2>&1
+  local ec=$?
+  set -e
+
+  local rows_found status
+  rows_found="$(count_csv_rows "$csv")"
+  if [[ $ec -ne 0 ]]; then
+    status="agent-failed"
+  elif [[ ! -f "$csv" ]]; then
+    status="missing-csv"
+    ec=1
+  elif [[ "$rows_found" -eq 0 ]]; then
+    status="email-fail-fast"
+    ec=1
+  elif [[ "$rows_found" -lt "$ROWS" ]]; then
+    status="under-target"
+    ec=1
+  else
+    status="ok"
+  fi
+
+  write_result "$slug" "$company" "$ec" "$rows_found" "$status"
+  record_registry "$company" "$status" "$rows_found" "$final_csv_rel"
+  echo "[done]  $company  exit=$ec  rows=$rows_found  status=$status"
+  return 0
+}
+
+PIDS=()
+COMPANY_FOR_PID=()
+
+wait_for_slot() {
+  while true; do
+    local running=0
+    local new_pids=()
+    local new_companies=()
+    local i
+    for i in "${!PIDS[@]}"; do
+      local pid="${PIDS[$i]}"
+      if kill -0 "$pid" 2>/dev/null; then
+        running=$((running + 1))
+        new_pids+=("$pid")
+        new_companies+=("${COMPANY_FOR_PID[$i]}")
+      else
+        wait "$pid" 2>/dev/null || true
+      fi
+    done
+    PIDS=("${new_pids[@]+"${new_pids[@]}"}")
+    COMPANY_FOR_PID=("${new_companies[@]+"${new_companies[@]}"}")
+    if [[ $running -lt $JOBS ]]; then
+      break
+    fi
+    sleep 1
+  done
+}
+
+for company in "${COMPANIES[@]}"; do
+  wait_for_slot
+  run_one "$company" &
+  PIDS+=("$!")
+  COMPANY_FOR_PID+=("$company")
+done
+
+for pid in "${PIDS[@]+"${PIDS[@]}"}"; do
+  wait "$pid" 2>/dev/null || true
+done
+
+echo
+echo "======== summary ========"
+printf '%-28s %-6s %-8s %s\n' "COMPANY" "EXIT" "ROWS" "STATUS"
+printf '%-28s %-6s %-8s %s\n' "-------" "----" "----" "------"
+
+FAILED=0
+GOT_ANY=0
+for company in "${COMPANIES[@]}"; do
+  slug="$(slugify "$company")"
+  result="$LOG_DIR/${slug}.result"
+  if [[ ! -f "$result" ]]; then
+    printf '%-28s %-6s %-8s %s\n' "$company" "1" "0" "no-result"
+    FAILED=1
+    continue
+  fi
+  GOT_ANY=1
+  IFS='|' read -r r_company ec rows status <"$result"
+  printf '%-28s %-6s %-8s %s\n' "$r_company" "$ec" "$rows" "$status"
+  if [[ "$status" != "ok" && "$status" != "dry-run" ]]; then
+    FAILED=1
+  fi
+done
+
+if [[ $GOT_ANY -eq 0 && $FAILED -eq 0 ]]; then
+  echo "(no results recorded)"
+  FAILED=1
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo
+  echo "dry-run complete — no agents launched."
+  exit 0
+fi
+
+if [[ $FAILED -ne 0 ]]; then
+  echo
+  echo "one or more companies failed or undershot target (${ROWS}+)." >&2
+  exit 1
+fi
+
+echo
+echo "all companies ok."
+exit 0

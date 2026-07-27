@@ -2,9 +2,9 @@
 
 Open when locking a company pattern or normalizing hard names. Lock once, then generate — do not re-run discovery per row.
 
-Bad addresses waste the list and burn sender reputation. There is **no overall default** email scheme — not `first.last`, not `flast` / first-initial+lastname, not `firstlast`, not `first_last`, not `last.first`, not anything else — until evidence for *this company* locks one.
+Bad addresses waste the list and burn sender reputation. There is **no overall default** email scheme — not `first.last`, not `flast` / first-initial+lastname, not `firstlast`, not `first`, not `first_last`, not `last.first`, not anything else — until evidence for *this company* locks one.
 
-**Pattern discovery and name normalization are mandatory** before any bulk generation. Prefer a blank Email cell over a fabricated mailbox. Hitting the user’s row count means finding more real people (and real/locked-pattern addresses), not guessing inboxes.
+**Pattern discovery and name normalization are mandatory** before any bulk generation. **Never fabricate a mailbox.** If you cannot verify or pattern-derive a corporate email for a person, **drop them from the CSV** — do not ship blank Email cells. Hitting the user’s row count means finding more real people with real/locked-pattern addresses, not guessing inboxes or padding with email-less rows.
 
 ## Goal
 
@@ -13,13 +13,23 @@ For every Email cell, either:
 1. **Verified**: address seen in a trustworthy public source for that person, or
 2. **Pattern-safe**: generated from a **locked company pattern** with high confidence and unambiguous name mapping.
 
-If neither applies, leave Email blank (or hold the row) and keep researching. Do not invent an address.
+If neither applies, **remove the person from the CSV** and keep researching others. Do not invent an address. Do not keep the row with a blank Email.
 
-## Step A — Domain
+## Company-level fail-fast
 
-1. Confirm the corporate mail domain (usually the company’s primary website domain, sometimes a variant like `company.com` vs `company.co.uk`).
-2. Note subsidiaries / acquired brands: people may still use a legacy domain or the parent domain — verify with examples, do not assume.
-3. Reject `@gmail.com` / personal domains for the Email column unless the user explicitly wants personal outreach.
+After attempting pattern lock with evidence, if **both**:
+
+1. You cannot lock a pattern with evidence, **and**
+2. You have zero verified corporate-domain emails for this company
+
+→ **Stop researching this company.** Finalize from keepers that already have valid emails. If none exist, deliver headers-only CSV. Do not continue sourcing people or running undershoot loops.
+
+## Step A — Domain and subsidiary / parent check
+
+1. **Subsidiary / parent domain check (mandatory):** Before locking patterns or generating addresses, determine whether the company is a subsidiary, acquired brand, or merged entity. Active employee mailboxes may use a parent or sister domain (e.g. `@parentco.com` instead of `@brand.com`).
+2. Confirm the corporate mail domain from **evidence** — usually the company’s primary website domain, sometimes a parent domain or variant like `company.com` vs `company.co.uk`.
+3. Accept only domains supported by evidence from **current** employees or company-controlled pages. Do not assume brand-domain addresses when examples point to a parent domain.
+4. Reject `@gmail.com` / personal domains for the Email column unless the user explicitly wants personal outreach.
 
 ## Step B — Discover the prevailing pattern
 
@@ -57,9 +67,9 @@ If two patterns appear in the wild, do not “pick the SaaS-typical one.” Coll
 |------------|-------------|----------------|
 | **High** | ≥3 real employee addresses on the same pattern, **or** aggregator ≥~80% on one pattern **plus** ≥1 corroborating public address | Yes |
 | **Medium** | Aggregator consensus without public examples, **or** only 1–2 public examples | Yes only with explicit user accept of risk; flag in delivery notes |
-| **Low** | Conflicting patterns, zero examples, or only industry folklore | **No** — keep researching the pattern; ship verified emails only (blank otherwise)
+| **Low** | Conflicting patterns, zero examples, or only industry folklore | **No** — trigger company fail-fast if also zero verified emails; otherwise ship only per-person verified emails (drop rows without email)
 
-Record the locked pattern in your working notes and the final summary. If nothing locks, say so explicitly.
+Record the locked pattern in your working notes and the final summary. If nothing locks, say so explicitly and apply fail-fast when appropriate.
 
 ## Step C — Name → local-part normalization
 
@@ -67,14 +77,14 @@ Apply rules consistently. Document company-specific exceptions when public examp
 
 | Name situation | Default rule | Verify with examples when possible |
 |----------------|--------------|-------------------------------------|
-| Simple `Jane Doe` | Apply **only** the locked pattern (e.g. `jane.doe` *if* locked to `first.last`) | No lock → no generated local-part |
+| Simple `Jane Doe` | Apply **only** the locked pattern (e.g. `jane.doe` *if* locked to `first.last`) | No lock → no generated local-part; drop row unless verified |
 | Hyphenated last (`Fitz-Gerald`) | keep hyphen: `jane.fitz-gerald` | Some strip hyphens — only strip if examples show it |
 | Multiple first names / preferred name | Use the name they use professionally publicly | Don’t expand nicknames (`Joe`↛`joseph`) unless verified |
 | Particles (`van Ryn`, `de Vries`) | Often concatenated or first particle only — **needs examples** | e.g. `alex.vanryn` vs `alex.van.ryn` |
 | Accents (`Ortuño`) | Usually ASCII-fold: `ortuno` | Match public examples |
 | Apostrophes (`O'Keefe`) | Often removed: `okeefe` | Confirm |
 | Initials / suffixes (`Jr`, `III`) | Omit suffixes | — |
-| Very long / compound surnames | Prefer verified address; else skip email | Do not truncate randomly |
+| Very long / compound surnames | Prefer verified address; else drop row | Do not truncate randomly |
 
 **Collision rule:** If two people would generate the same address, do not emit both as patterned emails; find verified addresses or drop the ambiguous one.
 
@@ -95,7 +105,7 @@ True SMTP mailbox probe is often blocked and can look abusive. Prefer passive ch
 | `verified` | Public listing or authoritative doc for that person |
 | `pattern_high` | Locked high-confidence pattern + clean name mapping |
 | `pattern_medium` | Medium pattern confidence or awkward name |
-| `unverified` | Should not appear in the CSV Email column |
+| `unverified` | Should not appear in the CSV Email column — drop the row |
 
 Default CSV includes only `verified` and `pattern_high` (and `pattern_medium` only with user risk accept).
 
@@ -115,18 +125,23 @@ Use when a public source shows a non-default local part (e.g. `alex.kim@` instea
 - Treating a user-suggested pattern as fact without testing it against real addresses
 - Copying emails from SEO spam pages that list every permutation
 - Using `@company.io` when employees actually use `@company.com`
+- Using a brand domain when current employees use a parent domain
 - Generating emails for people whose employment you have not verified
 - Homegrown “smart” guesses (`j.doe`, `jane.d`) without evidence that pattern exists at the company
-- Stopping under the row target because pattern research is hard — keep finding people; use verified/blank emails until the pattern locks
+- Keeping rows with blank Email cells instead of dropping the person
+- Continuing to source people after company fail-fast (no pattern lock + zero verified corporate emails)
+- Stopping under the row target because pattern research is hard — keep finding people with verified/pattern emails until fail-fast applies or the target is met
 
 ## Minimal research script (agent checklist)
 
 ```text
+[ ] Subsidiary / parent domain checked; mail domain(s) evidence-backed
 [ ] Domain confirmed
 [ ] Zero prior on pattern (no assumed scheme)
 [ ] ≥3 example addresses OR (aggregator dominant % + ≥1 example)
-[ ] Pattern locked; conflicts resolved — OR verified-only mode
+[ ] Pattern locked; conflicts resolved — OR verified-only / fail-fast
 [ ] Normalization rules written for hyphens/particles (from examples)
 [ ] Sample 3 patterned emails searched as "quoted" strings
 [ ] Only then generate patterned Email cells for the rest
+[ ] Drop any person without verified or pattern-derived email before delivery
 ```

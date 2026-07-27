@@ -34,9 +34,9 @@ Same company, different university orgs → different cold lists.
 
 **Flow**
 
-1. User: “Research Acme for 100+ outreach contacts.”
-2. Agent: asks for org profile (link, file, or description) — does not invent one.
-3. Agent: states niche + role plan, then researches.
+1. User: “Research Acme for outreach contacts.”
+2. Agent: asks for org profile (link, file, or description) **and** row-count target (default 100+) — does not invent either.
+3. Agent: states niche + role plan + target N, then researches.
 
 ## Profile archetypes
 
@@ -53,9 +53,9 @@ Same company, different university orgs → different cold lists.
 
 **Validation sketch**
 
-1. LinkedIn/newsroom/blog shows current company + title.
-2. Company email pattern locked via multiple public examples / aggregator consensus (no scheme assumed up front).
-3. Email: patterned from the **locked** scheme unless a public override exists.
+1. LinkedIn/newsroom/blog shows the person **currently** works at the company with a current title.
+2. Company email pattern locked via multiple public examples / aggregator consensus (no scheme assumed up front); subsidiary/parent domain checked.
+3. Email: verified or patterned from the **locked** scheme unless a public override exists — if neither, drop the person (no blank Email).
 
 ### B — Seniority is company-size dependent
 
@@ -106,7 +106,8 @@ Same company, different university orgs → different cold lists.
 | Press PDF lists `sara.nguyen@acme.com` and they still work there | `sara.nguyen@acme.com` | Verified |
 | No public email; pattern high; name is `Sara Nguyen` | `sara.nguyen@acme.com` | Pattern-derived |
 | Only evidence is `snguyen@acme.com` for others, but aggregators say `first.last` dominates | Research more | Do not mix patterns in one CSV without proof both are valid |
-| Name is compound with particles and no custom local-part examples | Prefer omit Email or omit row | Ambiguous mapping |
+| Name is compound with particles and no custom local-part examples | Drop row | Ambiguous mapping — no blank Email |
+| Pattern cannot lock and zero verified corporate emails for company | Headers-only CSV or valid-email keepers only | Company fail-fast — stop sourcing |
 
 ### Failed validation (do not ship)
 
@@ -114,21 +115,23 @@ Same company, different university orgs → different cold lists.
 - Defaulted to `first.last` (or `flast` / `first_last`) before collecting company-specific examples.
 - Built 200 rows as `flast@company.com` because one intern’s GitHub used that — meanwhile leadership pages show `first.last@`.
 - Used a legacy acquired-brand domain without checking whether employees now use the parent domain.
-- Kept an old speaker-bio email after public profiles show the person left for a competitor.
+- Kept rows with blank Email cells instead of dropping people without findable corporate mailboxes.
+- Kept someone after public profiles showed they left for a competitor (stale employment).
+- Continued sourcing after fail-fast (no pattern lock + zero verified corporate emails).
 - Stopped at 60 rows when the user asked for 100+, instead of another source pass.
-- Padded to count with off-niche titles instead of another niche source pass.
+- Padded to count with off-niche titles or email-less rows instead of another niche source pass.
 
 ## End-to-end mini run (what “done” looks like)
 
-1. User: “100+ people at {Company} who could partner with our university org.”
-2. Agent asks for university org profile (link, file, or description) if missing. User: “We’re a strategy consulting club — case comps and alumni mentorship.”
+1. User: “People at {Company} who could partner with our university org.”
+2. Agent asks for university org profile (link, file, or description) if missing, and confirms row-count target (default 100+) in the same ask. User: “We’re a strategy consulting club — case comps and alumni mentorship. 100+ is fine.”
 3. Agent states role plan (e.g. strategy/ops, BD, PMM, marketing managers, university recruiting) and confirms domain.
-4. Agent gathers real addresses until a pattern locks (no scheme assumed). Per [email-accuracy.md](email-accuracy.md).
-5. Agent pulls **USA-based** niche roles + campus/partner owners from [sources.md](sources.md); verifies employment + location + niche fit.
+4. Agent checks subsidiary/parent mail domains; gathers real addresses until a pattern locks (no scheme assumed). Per [email-accuracy.md](email-accuracy.md). If fail-fast triggers, stops sourcing and finalizes from valid-email keepers.
+5. Agent pulls **USA-based** niche roles + campus/partner owners from [sources.md](sources.md); verifies **current** employment + location + niche fit; drops anyone without a verified or pattern-derived email.
 6. Agent infers size band; applies seniority ceiling (e.g. keep startup CEO; drop hyperscale SVP). Drops off-niche titles (e.g. IC eng for a consulting club) and non-US territory roles.
-7. If under 100 US keepers → another **USA** pass on the niche plan first, then shared partner/university lanes. Repeat until US pool is exhausted.
+7. If under target US keepers → another **USA** pass on the niche plan first, then shared partner/university lanes. Repeat until US pool is exhausted.
 8. Only if still short → Phase B non-US; sort US first.
-9. Agent writes `{Company Name}.csv` (for example, `Stripe.csv`) once count is met.
+9. Agent appends keepers to `{Company Name}.partial.csv` throughout; on delivery writes sorted `{Company Name}.csv` and deletes the partial.
 10. Agent reports: org niche + role plan, N vs target, US vs non-US, size band + seniority ceiling, pattern + confidence (or verified-only), role mix vs plan, residual risk.
 
 ## Optional user knobs
@@ -136,9 +139,9 @@ Same company, different university orgs → different cold lists.
 Honor if present:
 
 - University org profile (link, file, or description) — **required** before research if not already known
+- Row-count target — asked with the org gate when that fires; otherwise default **100+**
 - Explicit role list or “technical only” / “non-technical only”
 - Sample CSV path (schema/style)
-- Minimum row count
 - Force-include or force-exclude C-suite / SVP (overrides size heuristic)
 - Override geography (default remains USA-first; user may force EMEA-only, global, etc.)
 - Talent-only vs partnership-only vs mixed

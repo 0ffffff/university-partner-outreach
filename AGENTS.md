@@ -1,9 +1,16 @@
 # Agent notes
 
-When working in this repository, follow the skill at:
+When working in this repository, follow the appropriate skill:
 
-`skills/university-partner-outreach/SKILL.md`
+| Task | Skill |
+|------|-------|
+| Research **one company** → CSV | [`skills/university-partner-outreach/SKILL.md`](skills/university-partner-outreach/SKILL.md) |
+| **Batch / campaign** — discover companies, dedupe past runs, orchestrate many companies | [`skills/university-partner-outreach-campaign/SKILL.md`](skills/university-partner-outreach-campaign/SKILL.md) |
 
-The same folder is linked from `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` for tool auto-discovery. Read files under `references/` (`niche-roles.md`, `sources.md`, `email-accuracy.md`, `examples.md`) as needed; executables live under `scripts/`. Example people and emails in docs are fictional.
+Both folders are linked from `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` for tool auto-discovery.
 
-Do not commit real outreach CSVs with personal data unless explicitly asked.
+Per-company skill: read `references/` (`niche-roles.md`, `sources.md`, `email-accuracy.md`, `examples.md`) as needed; `scripts/track.py` for telemetry.
+
+Campaign skill: `scripts/orchestrate-outreach.sh` (fan out agents), `scripts/company_registry.py` (dedupe past runs per company + org).
+
+Example people and emails in docs are fictional. Do not commit real outreach CSVs with personal data unless explicitly asked.
