@@ -152,6 +152,16 @@ def main() -> int:
     stats["kept"] = len(out)
     write_jsonl(args.output, out)
     sys.stdout.write(json.dumps({"stats": stats, "output": str(args.output)}, indent=2) + "\n")
+    try:
+        from progress_lib import best_effort_script_patch
+
+        best_effort_script_patch(
+            phase="filter",
+            filter_kept=len(out),
+            status="running",
+        )
+    except Exception:
+        pass
     return 0
 
 

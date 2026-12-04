@@ -215,6 +215,17 @@ def main() -> int:
         side = args.output.with_suffix(".queries.json")
         side.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+        try:
+            from progress_lib import best_effort_script_patch
+
+            best_effort_script_patch(
+                company=args.company,
+                phase="harvest",
+                serp_added=0,
+                status="running",
+            )
+        except Exception:
+            pass
         return 0
 
     search_fn = serper_search if provider == "serper" else serpapi_search
@@ -250,6 +261,17 @@ def main() -> int:
         },
     }
     sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    try:
+        from progress_lib import best_effort_script_patch
+
+        best_effort_script_patch(
+            company=args.company,
+            phase="harvest",
+            serp_added=len(people),
+            status="running",
+        )
+    except Exception:
+        pass
     return 0 if not errors else 0  # soft-fail on partial errors
 
 

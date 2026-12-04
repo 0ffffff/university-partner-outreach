@@ -40,6 +40,17 @@ def main() -> int:
         result = resolve_catch_all(domain).to_dict()
 
     sys.stdout.write(dump_json(result))
+    try:
+        from progress_lib import best_effort_script_patch
+
+        best_effort_script_patch(
+            phase="verify",
+            mail_domain=domain,
+            catch_all=str(result.get("catch_all") or ""),
+            status="running",
+        )
+    except Exception:
+        pass
     if not result.get("mx"):
         return 2
     return 0

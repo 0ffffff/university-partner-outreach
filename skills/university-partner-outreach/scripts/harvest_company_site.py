@@ -353,6 +353,17 @@ def main() -> int:
             f.write(json.dumps(row, sort_keys=True) + "\n")
     summary = {"domain": normalize_domain(args.domain), "company": args.company, "count": len(people), "output": str(args.output)}
     sys.stdout.write(json.dumps(summary, indent=2) + "\n")
+    try:
+        from progress_lib import best_effort_script_patch
+
+        best_effort_script_patch(
+            company=args.company,
+            phase="harvest",
+            harvest_raw=len(people),
+            status="running",
+        )
+    except Exception:
+        pass
     return 0
 
 

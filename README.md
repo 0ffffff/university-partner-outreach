@@ -105,8 +105,14 @@ Manual orchestration (when you already have a company list):
   Company1 Company2
 ```
 
+On an interactive TTY the orchestrator opens a **progress TUI** (`progress.py watch`) while headless agents run. Use `--no-tui` for plain logs, or watch from another pane:
 
-Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Past runs are tracked in `outreach-registry/` (gitignored), including `entities.json` for canonical company/org IDs. Pass `--org-id` / `OUTREACH_ORG_ID` so registry dedupe survives org-profile rewording (text-hash `org_key` is only a fallback).
+```bash
+python3 skills/university-partner-outreach/scripts/progress.py watch outreach-runs/<run_id>
+python3 skills/university-partner-outreach/scripts/progress.py demo mid-run
+```
+
+Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Live run state lives in `outreach-runs/<run_id>/` (gitignored). Past runs are tracked in `outreach-registry/` (gitignored), including `entities.json` for canonical company/org IDs. Pass `--org-id` / `OUTREACH_ORG_ID` so registry dedupe survives org-profile rewording (text-hash `org_key` is only a fallback).
 
 Runner selection (platform agnostic):
 
@@ -139,7 +145,8 @@ skills/university-partner-outreach/
     email-accuracy.md      # Pattern discovery + SMTP spotcheck
     examples.md            # Fictional shape / archetype examples
   scripts/
-    track.py               # Run signal
+    progress.py / progress_lib.py  # Run-state + TUI watch (gh run watch style)
+    track.py               # Telemetry once (not part of progress UI)
     harvest_company_site.py
     harvest_serp_batch.py  # Capped SERP (OUTREACH_SERP_*)
     filter_candidates.py
@@ -161,6 +168,8 @@ scripts/
   validate_outreach_csv.py # Repo-level CSV validator
   measure_pipeline_smoke.py
 ```
+
+Optional nicer TUI rendering: `pip install rich` (falls back to a stdlib alt-screen redraw if Rich is missing).
 
 ## Deterministic scripts (token hygiene)
 

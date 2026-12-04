@@ -130,7 +130,16 @@ Or pass companies as positional args. The orchestrator:
 - Keeps `{slug}.partial.csv` in workspace root for resume/dedupe (e.g. `back_market.partial.csv`)
 - Uses the real company display name in the CSV `Company Name` column
 - Records each result in the registry automatically
+- Writes live progress under `outreach-runs/<run_id>/` (`status.json` + `companies/*.json`) and sets `OUTREACH_PROGRESS_DIR` for child agents/scripts
+- On an interactive TTY, auto-starts `progress.py watch` while agents run (pass `--no-tui` for plain `[start]`/`[done]` logs only)
 - Exits non-zero if any company failed, but still records all results
+
+Side-pane watch (when TUI is off or you are not on the orchestrator TTY):
+
+```bash
+python3 skills/university-partner-outreach/scripts/progress.py watch outreach-runs/<run_id>
+python3 skills/university-partner-outreach/scripts/progress.py demo mid-run   # fixture preview
+```
 
 **Dry run** (verify prompts without launching agents):
 
@@ -178,7 +187,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 1. **Do not research companies yourself** when orchestrating — delegate via the script.
 2. **Externalize company lists** to a temp file (`/tmp/campaign-companies.txt`) rather than pasting long lists into chat.
 3. **One orchestrator invocation** per campaign run; do not launch per-company agents manually unless debugging.
-4. **Quiet progress** — short status when orchestrator starts and when it finishes; no per-company narration unless the user asks.
+4. **Quiet progress** — rely on the progress TUI / `outreach-runs/` status files; short chat status when orchestrator starts and finishes; no per-company narration unless the user asks.
 
 ## Relationship to per-company skill
 

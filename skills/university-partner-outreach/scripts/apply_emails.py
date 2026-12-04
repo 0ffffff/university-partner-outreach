@@ -162,6 +162,21 @@ def main() -> int:
         )
         + "\n"
     )
+    try:
+        from progress_lib import best_effort_script_patch
+
+        best_effort_script_patch(
+            company=args.company or None,
+            phase="keepers",
+            pattern=args.pattern,
+            mail_domain=domain,
+            pattern_derived=len(final),
+            rows=len(final),
+            partial_csv=str(args.output),
+            status="running",
+        )
+    except Exception:
+        pass
     return 0
 
 

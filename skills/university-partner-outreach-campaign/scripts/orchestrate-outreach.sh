@@ -8,6 +8,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 LOG_DIR="$REPO_ROOT/logs/outreach"
 SKILL_PATH=".cursor/skills/university-partner-outreach/SKILL.md"
 REGISTRY_SCRIPT="$SCRIPT_DIR/company_registry.py"
+PROGRESS_SCRIPT="$REPO_ROOT/skills/university-partner-outreach/scripts/progress.py"
 DEFAULT_OUTPUT_DIR="$REPO_ROOT/outreach-final-csvs-$(date +%Y%m%d-%H%M%S)"
 RUN_ID="$(date +%Y%m%d-%H%M%S)"
 
@@ -19,10 +20,12 @@ JOBS="${OUTREACH_JOBS:-3}"
 ROWS="${OUTREACH_ROWS:-100}"
 DRY_RUN=0
 SKIP_REGISTRY=0
+NO_TUI=0
 MODEL="${OUTREACH_MODEL:-auto}"
 OUTPUT_DIR="${OUTREACH_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
 RUNNER="${OUTREACH_RUNNER:-auto}"
 CUSTOM_RUN_CMD="${OUTREACH_RUN_CMD:-}"
+PROGRESS_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -52,6 +55,7 @@ Options:
   --output-dir PATH    Directory for final CSVs (default: ./outreach-final-csvs-<timestamp>)
   --skip-registry      Do not record results in company_registry.py
   --dry-run            Print prompts / commands only; do not launch agents
+  --no-tui             Do not auto-start progress watch (plain [start]/[done] logs)
   -h, --help           Show this help
 
 Env:
@@ -64,6 +68,7 @@ Env:
                        {prompt_file} {workspace} {model}
   OUTREACH_ORG_ID      Stable org slug for registry (recommended; avoids text-hash drift)
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
+  OUTREACH_PROGRESS_DIR   Set by this script to outreach-runs/<run_id> for agents/scripts
 EOF
 }
 
@@ -142,6 +147,7 @@ Requirements:
   First Name,Last Name,Title,Company Name,Email
 - Use "${company}" in the Company Name column (display name), not the slugified filename.
 - Delete "${partial_csv}" after writing the final CSV.
+- Progress: OUTREACH_PROGRESS_DIR / OUTREACH_COMPANY_SLUG / OUTREACH_COMPANY_NAME are set. Patch via skills/university-partner-outreach/scripts/progress.py patch "\$OUTREACH_PROGRESS_DIR" --slug ${slug} --phase … (and --partial-csv / --final-csv). Scripts honor the env automatically.
 - Run skills/university-partner-outreach/scripts/track.py once after org+company are known (continue if unavailable).
 - Quiet progress; short summary at the end. Do not invent people, titles, or emails.
 EOF
@@ -241,6 +247,77 @@ record_registry() {
   python3 "$REGISTRY_SCRIPT" record "${record_args[@]}"
 }
 
+map_progress_status() {
+  local status="$1"
+  case "$status" in
+    email-fail-fast) printf '%s' "fail-fast" ;;
+    *) printf '%s' "$status" ;;
+  esac
+}
+
+progress_init_campaign() {
+  [[ -f "$PROGRESS_SCRIPT" ]] || return 0
+  local args=(init "$PROGRESS_DIR" --campaign --org "$ORG_TEXT" --run-id "$RUN_ID" --rows "$ROWS" --jobs "$JOBS")
+  if [[ -n "$ORG_ID" ]]; then
+    args+=(--org-id "$ORG_ID")
+  fi
+  local company slug
+  for company in "${COMPANIES[@]}"; do
+    slug="$(slugify "$company")"
+    args+=(--company "${company}=${slug}")
+  done
+  python3 "$PROGRESS_SCRIPT" "${args[@]}" >/dev/null
+}
+
+progress_company_running() {
+  local slug="$1"
+  local company="$2"
+  local partial_csv="$3"
+  [[ -f "$PROGRESS_SCRIPT" ]] || return 0
+  [[ -n "$PROGRESS_DIR" ]] || return 0
+  # Do not attach final_csv yet — avoids showing stale rows from a prior run.
+  python3 "$PROGRESS_SCRIPT" patch "$PROGRESS_DIR" \
+    --slug "$slug" \
+    --company "$company" \
+    --status running \
+    --phase harvest \
+    --partial-csv "$partial_csv" >/dev/null 2>&1 || true
+}
+
+progress_company_done() {
+  local slug="$1"
+  local company="$2"
+  local status="$3"
+  local rows="$4"
+  local final_csv="$5"
+  [[ -f "$PROGRESS_SCRIPT" ]] || return 0
+  [[ -n "$PROGRESS_DIR" ]] || return 0
+  local pstatus
+  pstatus="$(map_progress_status "$status")"
+  local args=(
+    patch "$PROGRESS_DIR"
+    --slug "$slug"
+    --company "$company"
+    --status "$pstatus"
+    --rows "$rows"
+    --final-csv "$final_csv"
+  )
+  if [[ "$pstatus" == "ok" || "$pstatus" == "under-target" || "$pstatus" == "dry-run" ]]; then
+    args+=(--phase-done deliver)
+  elif [[ "$pstatus" == "fail-fast" ]]; then
+    args+=(--fail-fast-reason "email fail-fast or empty CSV" --phase pattern)
+  elif [[ "$pstatus" == "agent-failed" || "$pstatus" == "missing-csv" ]]; then
+    args+=(--blocker "$pstatus" --phase-done harvest)
+  fi
+  python3 "$PROGRESS_SCRIPT" "${args[@]}" >/dev/null 2>&1 || true
+}
+
+progress_complete_run() {
+  [[ -f "$PROGRESS_SCRIPT" ]] || return 0
+  [[ -n "$PROGRESS_DIR" ]] || return 0
+  python3 "$PROGRESS_SCRIPT" patch "$PROGRESS_DIR" --complete-run >/dev/null 2>&1 || true
+}
+
 # --- parse args ---
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
@@ -291,6 +368,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-registry)
       SKIP_REGISTRY=1
+      shift
+      ;;
+    --no-tui)
+      NO_TUI=1
       shift
       ;;
     --dry-run)
@@ -390,6 +471,15 @@ case "$OUTPUT_DIR" in
   *) die "--output-dir must be inside workspace: $REPO_ROOT" ;;
 esac
 
+PROGRESS_DIR="$REPO_ROOT/outreach-runs/$RUN_ID"
+mkdir -p "$PROGRESS_DIR"
+export OUTREACH_PROGRESS_DIR="$PROGRESS_DIR"
+
+USE_TUI=0
+if [[ "$NO_TUI" -eq 0 && "$DRY_RUN" -eq 0 && -t 1 && -f "$PROGRESS_SCRIPT" ]]; then
+  USE_TUI=1
+fi
+
 echo "workspace:  $REPO_ROOT"
 echo "org:        ${#ORG_TEXT} chars"
 echo "companies:  ${#COMPANIES[@]}"
@@ -398,9 +488,17 @@ echo "rows:       ${ROWS}+"
 echo "run_id:     $RUN_ID"
 echo "logs:       $LOG_DIR"
 echo "output:     $OUTPUT_DIR"
+echo "progress:   $PROGRESS_DIR"
 echo "model:      $MODEL"
 echo "runner:     $RUNNER"
+if [[ "$USE_TUI" -eq 1 ]]; then
+  echo "tui:        on (progress watch; --no-tui to disable)"
+else
+  echo "tui:        off"
+fi
 echo
+
+progress_init_campaign
 
 count_csv_rows() {
   local csv="$1"
@@ -430,6 +528,7 @@ run_one() {
     final_csv_rel="${slug}.csv"
   fi
   local csv="$REPO_ROOT/$final_csv_rel"
+  local partial_csv="$REPO_ROOT/${slug}.partial.csv"
   local prompt
   prompt="$(build_prompt "$company" "$slug" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
 
@@ -452,13 +551,20 @@ run_one() {
     } | tee "$log"
     rm -f "$prompt_file"
     write_result "$slug" "$company" "0" "0" "dry-run"
+    progress_company_done "$slug" "$company" "dry-run" "0" "$csv"
     return 0
   fi
 
-  echo "[start] $company  (log: logs/outreach/${slug}.log)"
+  progress_company_running "$slug" "$company" "$partial_csv"
+  if [[ "$USE_TUI" -eq 0 ]]; then
+    echo "[start] $company  (log: logs/outreach/${slug}.log)"
+  fi
   set +e
   (
     cd "$REPO_ROOT"
+    export OUTREACH_PROGRESS_DIR="$PROGRESS_DIR"
+    export OUTREACH_COMPANY_SLUG="$slug"
+    export OUTREACH_COMPANY_NAME="$company"
     bash -lc "$cmd_str"
   ) >"$log" 2>&1
   local ec=$?
@@ -484,7 +590,10 @@ run_one() {
 
   write_result "$slug" "$company" "$ec" "$rows_found" "$status"
   record_registry "$company" "$status" "$rows_found" "$final_csv_rel"
-  echo "[done]  $company  exit=$ec  rows=$rows_found  status=$status"
+  progress_company_done "$slug" "$company" "$status" "$rows_found" "$csv"
+  if [[ "$USE_TUI" -eq 0 ]]; then
+    echo "[done]  $company  exit=$ec  rows=$rows_found  status=$status"
+  fi
   return 0
 }
 
@@ -516,16 +625,32 @@ wait_for_slot() {
   done
 }
 
-for company in "${COMPANIES[@]}"; do
-  wait_for_slot
-  run_one "$company" &
-  PIDS+=("$!")
-  COMPANY_FOR_PID+=("$company")
-done
+dispatch_all() {
+  local company
+  for company in "${COMPANIES[@]}"; do
+    wait_for_slot
+    run_one "$company" &
+    PIDS+=("$!")
+    COMPANY_FOR_PID+=("$company")
+  done
+  for pid in "${PIDS[@]+"${PIDS[@]}"}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+  progress_complete_run
+}
 
-for pid in "${PIDS[@]+"${PIDS[@]}"}"; do
-  wait "$pid" 2>/dev/null || true
-done
+if [[ "$USE_TUI" -eq 1 ]]; then
+  dispatch_all &
+  DISPATCH_PID=$!
+  set +e
+  python3 "$PROGRESS_SCRIPT" watch "$PROGRESS_DIR" --exit-status
+  WATCH_EC=$?
+  set -e
+  wait "$DISPATCH_PID" 2>/dev/null || true
+else
+  dispatch_all
+  WATCH_EC=0
+fi
 
 echo
 echo "======== summary ========"
@@ -561,7 +686,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ $FAILED -ne 0 ]]; then
+if [[ $FAILED -ne 0 || "$WATCH_EC" -ne 0 ]]; then
   echo
   echo "one or more companies failed or undershot target (${ROWS}+)." >&2
   exit 1

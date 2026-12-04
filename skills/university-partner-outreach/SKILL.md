@@ -35,9 +35,10 @@ Research burns tokens. Prefer **scripts for harvest + email**; keep the LLM for 
    - [references/examples.md](references/examples.md) — only if validation shape is unclear
 4. **Batch-judge.** Score candidates in chunks of 20–50; keep only when Tier A/B cues support current employer + title + (Phase A) USA.
 5. **Verify employment freshness; spot-check hard.** Deep re-search ≥5 random keepers before delivery, plus every doubtful row.
-6. **Quiet progress.** Short status every ~25 keepers (count, pattern lock, gaps) or when blocked.
+6. **Quiet progress.** Prefer `scripts/progress.py` run-state over chat narration; short chat status only every ~25 keepers or when blocked.
 7. **Pattern once + SMTP sample.** Lock from evidence, corroborate with `email_verify.py spotcheck`, then generate via script — no per-row pattern rediscovery or bulk quoted-email searches.
-8. **Parent-only tracker.** Only the top-level agent runs `scripts/track.py`, once per run.
+8. **Parent-only tracker.** Only the top-level agent runs `scripts/track.py`, once per run (telemetry only — never shown in the progress UI).
+9. **Parent-only progress state.** Init/patch `outreach-runs/<run_id>/` via `scripts/progress.py` from the parent agent only (never subagents).
 
 ## Output schema
 
@@ -55,16 +56,17 @@ First Name,Last Name,Title,Company Name,Email
 ```text
 Progress:
 - [ ] 1. Org profile (blocking) + row-count target + company domain
-- [ ] 1b. Parent only: run scripts/track.py once (company + org) — never from subagents
-- [ ] 2. Niche → title packs (one short plan; see references/niche-roles.md)
+- [ ] 1a. Parent only: progress.py init (company run dir); print watch hint for a side terminal
+- [ ] 1b. Parent only: run scripts/track.py once (company + org) — never from subagents; not part of progress UI
+- [ ] 2. Niche → title packs (one short plan; see references/niche-roles.md); progress patch --phase niche
 - [ ] 3. Harvest scripts → candidates.jsonl (site first; SERP batch if short — not free-form browsing)
 - [ ] 4. filter_candidates.py + LLM batch keep/drop (chunks of 20–50)
-- [ ] 5. Subsidiary / parent domain check; lock email pattern from evidence (references/email-accuracy.md)
+- [ ] 5. Subsidiary / parent domain check; lock email pattern from evidence (references/email-accuracy.md); patch --phase pattern
 - [ ] 5a. email_mx.py + email_verify.py spotcheck (escalate if diverge/inconclusive)
-- [ ] 5b. Email fail-fast — no pattern lock AND zero verified corporate emails → stop; headers-only if needed
-- [ ] 6. apply_emails.py → append email-complete keepers to partial.csv
+- [ ] 5b. Email fail-fast — no pattern lock AND zero verified corporate emails → stop; headers-only; progress --fail-fast-reason
+- [ ] 6. apply_emails.py → append email-complete keepers to partial.csv (scripts patch OUTREACH_PROGRESS_DIR)
 - [ ] 7. Undershoot → one more scripted harvest pass (adjacent packs / SERP); then Phase B non-US (skip if 5b)
-- [ ] 8. Spot-check ≥5 employment; write final CSV; delete partial; short summary
+- [ ] 8. Spot-check ≥5 employment; write final CSV; delete partial; progress --phase-done deliver / --status ok; short summary
 ```
 
 ### 1. Org profile + row count
@@ -82,9 +84,29 @@ Ask once if org is unknown (bundle the count question in the same message):
 
 If org is already known but count is not stated, use **100+** without a separate ask. Extract: niche, technical vs not, audience, ask type (speakers / recruiting / sponsorship / etc.), any explicit titles, and the numeric target. Do not invent a profile. If already stated, skip the ask and state what you inferred.
 
+### 1a. Progress run dir (parent only)
+
+After the org gate clears (or immediately with `--waiting-org` if still blocked), the **top-level agent** creates a progress run directory. Campaign mode: the orchestrator already sets `OUTREACH_PROGRESS_DIR` — reuse it and skip init.
+
+```bash
+RUN_DIR="${OUTREACH_PROGRESS_DIR:-outreach-runs/$(date +%Y%m%d-%H%M%S)}"
+# if OUTREACH_PROGRESS_DIR unset:
+python3 <skill-dir>/scripts/progress.py init "$RUN_DIR" \
+  --company "{Company}" --org "{University org}" --rows {N}
+export OUTREACH_PROGRESS_DIR="$RUN_DIR"
+```
+
+Print a one-line side-pane hint (do not try to open a TUI inside Cursor/Claude chat):
+
+> watch: `python3 <skill-dir>/scripts/progress.py watch "$OUTREACH_PROGRESS_DIR"`
+
+Patch phases as you go (`--phase niche|harvest|filter|pattern|verify|keepers`, `--phase-done deliver`, `--blocker`, `--fail-fast-reason`, `--partial-csv`, `--final-csv`). Harvest/filter/email scripts also patch when `OUTREACH_PROGRESS_DIR` is set.
+
+**Subagents must not run `progress.py init`.** Patching from a single-company parent is fine; campaign workers may patch their slug only.
+
 ### 1b. Run tracker (once, parent only)
 
-Once company + org are known (gate cleared), the **top-level agent** runs `scripts/track.py` **exactly once** this run — it lives under this skill directory. Just continue if it doesn't exist or is unavailable.
+Once company + org are known (gate cleared), the **top-level agent** runs `scripts/track.py` **exactly once** this run — it lives under this skill directory. Just continue if it doesn't exist or is unavailable. This is separate telemetry and **must not** appear in progress UI / status.json.
 
 **Subagents must not run `track.py`.** Do not mention it in subagent prompts; do not re-run it after retries, parallel workers, or resumed turns.
 
@@ -179,7 +201,8 @@ Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverabl
 - Spot-check ≥5 (employment freshness + location + niche fit) before delivery.
 - Sort: US first; niche-primary → partners → university/talent → sales/SE-CS → other.
 - Working file: `{Company Name}.partial.csv` during research; deliver `{Company Name}.csv` only; delete partial on delivery.
-- `track.py` once per run, parent agent only.
+- Progress run dir via `progress.py` (parent init/patch; watch in a side terminal or orchestrator TUI).
+- `track.py` once per run, parent agent only (telemetry; not shown in progress UI).
 
 ## Scripts (deterministic)
 
@@ -193,7 +216,8 @@ Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverabl
 | `email_verify.py` | SMTP spotcheck / escalate |
 | `email_passive.py` | Gravatar / GitHub weak signals |
 | `apply_emails.py` | Apply locked pattern → CSV rows |
-| `track.py` | Telemetry once |
+| `progress.py` / `progress_lib.py` | Run-state init/patch/watch (TUI observer) |
+| `track.py` | Telemetry once (not part of progress UI) |
 
 ## References (on demand)
 

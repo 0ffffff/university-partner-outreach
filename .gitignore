@@ -9,6 +9,7 @@ venv/
 *.partial.csv
 !examples/sample-outreach-schema.csv
 outreach-registry/
+outreach-runs/
 outreach-final-csvs-*/
 logs/outreach/
 .bakeoff-tokens/
