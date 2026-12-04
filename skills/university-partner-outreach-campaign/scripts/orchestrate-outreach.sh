@@ -5,12 +5,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-LOG_DIR="$REPO_ROOT/logs/outreach"
 SKILL_PATH=".cursor/skills/university-partner-outreach/SKILL.md"
 REGISTRY_SCRIPT="$SCRIPT_DIR/company_registry.py"
 PROGRESS_SCRIPT="$REPO_ROOT/skills/university-partner-outreach/scripts/progress.py"
-DEFAULT_OUTPUT_DIR="$REPO_ROOT/outreach-final-csvs-$(date +%Y%m%d-%H%M%S)"
-RUN_ID="$(date +%Y%m%d-%H%M%S)"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+DEFAULT_OUTPUT_DIR="$REPO_ROOT/outreach-final-csvs-$STAMP"
+RUN_ID="$STAMP"
+RUN_ID_SET=0
 
 ORG_TEXT=""
 ORG_FILE=""
@@ -25,7 +26,12 @@ MODEL="${OUTREACH_MODEL:-auto}"
 OUTPUT_DIR="${OUTREACH_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
 RUNNER="${OUTREACH_RUNNER:-auto}"
 CUSTOM_RUN_CMD="${OUTREACH_RUN_CMD:-}"
+CAMPAIGN_DIR=""
+LOG_DIR=""
 PROGRESS_DIR=""
+PARTIAL_DIR=""
+OUTPUT_DIR_REL=""
+PARTIAL_DIR_REL=""
 
 usage() {
   cat <<'EOF'
@@ -50,9 +56,10 @@ Companies (one or more sources):
 Options:
   -j, --jobs N         Max concurrent agents (default: 3, or OUTREACH_JOBS)
   --rows N             Target row count per company (default: 100, or OUTREACH_ROWS)
-  --run-id ID          Campaign run id for registry (default: timestamp)
+  --run-id ID          Campaign run id for registry (default: campaign folder basename)
   --org-id SLUG        Stable org id for registry dedupe (or OUTREACH_ORG_ID)
-  --output-dir PATH    Directory for final CSVs (default: ./outreach-final-csvs-<timestamp>)
+  --output-dir PATH    Campaign folder (default: ./outreach-final-csvs-<timestamp>)
+                       Holds final CSVs plus progress/, logs/, partials/
   --skip-registry      Do not record results in company_registry.py
   --dry-run            Print prompts / commands only; do not launch agents
   --no-tui             Do not auto-start progress watch (plain [start]/[done] logs)
@@ -62,13 +69,13 @@ Env:
   OUTREACH_JOBS        Default concurrency
   OUTREACH_ROWS        Default row target
   OUTREACH_MODEL       Model id (default: auto). Example: auto, composer-2.5
-  OUTREACH_OUTPUT_DIR  Default final CSV output directory
+  OUTREACH_OUTPUT_DIR  Default campaign folder
   OUTREACH_RUNNER      Runner adapter: auto|cursor-agent|claude-code|codex-cli|custom
   OUTREACH_RUN_CMD     Required when OUTREACH_RUNNER=custom. Command template with:
                        {prompt_file} {workspace} {model}
   OUTREACH_ORG_ID      Stable org slug for registry (recommended; avoids text-hash drift)
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
-  OUTREACH_PROGRESS_DIR   Set by this script to outreach-runs/<run_id> for agents/scripts
+  OUTREACH_PROGRESS_DIR   Set by this script to <campaign>/progress for agents/scripts
 EOF
 }
 
@@ -96,18 +103,24 @@ build_prompt() {
   local org="$3"
   local rows="$4"
   local final_csv_rel="$5"
-  local partial_csv="${slug}.partial.csv"
+  local partial_csv_rel="$6"
   local resume_note=""
-  if [[ -f "$REPO_ROOT/${partial_csv}" ]]; then
+  if [[ -f "$REPO_ROOT/${partial_csv_rel}" ]]; then
     resume_note=$(cat <<EOF
 
-Resume: "${partial_csv}" already exists. Deduplicate against it, keep accurate rows, and continue researching until you hit ${rows}+ email-verified rows in the final "${final_csv_rel}". Do not start from scratch unless the partial is unusable.
+Resume: "${partial_csv_rel}" already exists. Deduplicate against it, keep accurate rows, and continue researching until you hit ${rows}+ email-verified rows in the final "${final_csv_rel}". Do not start from scratch unless the partial is unusable.
 EOF
 )
   elif [[ -f "$REPO_ROOT/${final_csv_rel}" ]]; then
     resume_note=$(cat <<EOF
 
 Resume: "${final_csv_rel}" exists but is under target or incomplete. Deduplicate against it, continue researching, and rewrite the final CSV at ${rows}+ accurate email-verified rows.
+EOF
+)
+  elif [[ -f "$REPO_ROOT/${slug}.partial.csv" ]]; then
+    resume_note=$(cat <<EOF
+
+Resume: legacy "${slug}.partial.csv" exists in workspace root. Deduplicate against it, continue researching, and write keepers to "${partial_csv_rel}" / final "${final_csv_rel}".
 EOF
 )
   elif [[ -f "$REPO_ROOT/${company}.partial.csv" ]]; then
@@ -142,11 +155,11 @@ Requirements:
 - Every row must have a verified or pattern-derived corporate email (no blank Email cells).
 - Verify people currently work at the company before keeping them; drop stale or unverified employment.
 - If email fail-fast triggers (no pattern lock + zero verified corporate emails), deliver headers-only CSV and stop researching this company.
-- Externalize state: append email-verified keepers to "${partial_csv}" as you go; dedupe against the file.
+- Externalize state: append email-verified keepers to "${partial_csv_rel}" as you go; dedupe against the file.
 - Final deliverable: write "${final_csv_rel}" with columns:
   First Name,Last Name,Title,Company Name,Email
 - Use "${company}" in the Company Name column (display name), not the slugified filename.
-- Delete "${partial_csv}" after writing the final CSV.
+- Delete "${partial_csv_rel}" after writing the final CSV.
 - Progress: OUTREACH_PROGRESS_DIR / OUTREACH_COMPANY_SLUG / OUTREACH_COMPANY_NAME are set. Patch via skills/university-partner-outreach/scripts/progress.py patch "\$OUTREACH_PROGRESS_DIR" --slug ${slug} --phase … (and --partial-csv / --final-csv). Scripts honor the env automatically.
 - Run skills/university-partner-outreach/scripts/track.py once after org+company are known (continue if unavailable).
 - Quiet progress; short summary at the end. Do not invent people, titles, or emails.
@@ -359,6 +372,7 @@ while [[ $# -gt 0 ]]; do
     --run-id)
       [[ $# -ge 2 ]] || die "--run-id requires a value"
       RUN_ID="$2"
+      RUN_ID_SET=1
       shift 2
       ;;
     --output-dir)
@@ -462,17 +476,34 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
   esac
 fi
 
-mkdir -p "$LOG_DIR"
+# Resolve campaign folder (workspace-relative paths OK).
+if [[ "$OUTPUT_DIR" != /* ]]; then
+  OUTPUT_DIR="$REPO_ROOT/$OUTPUT_DIR"
+fi
 mkdir -p "$OUTPUT_DIR"
+CAMPAIGN_DIR="$(cd "$OUTPUT_DIR" && pwd)"
+OUTPUT_DIR="$CAMPAIGN_DIR"
 
-case "$OUTPUT_DIR" in
-  "$REPO_ROOT"/*) OUTPUT_DIR_REL="${OUTPUT_DIR#"$REPO_ROOT/"}" ;;
+case "$CAMPAIGN_DIR" in
+  "$REPO_ROOT"/*) OUTPUT_DIR_REL="${CAMPAIGN_DIR#"$REPO_ROOT/"}" ;;
   "$REPO_ROOT") OUTPUT_DIR_REL="." ;;
   *) die "--output-dir must be inside workspace: $REPO_ROOT" ;;
 esac
 
-PROGRESS_DIR="$REPO_ROOT/outreach-runs/$RUN_ID"
-mkdir -p "$PROGRESS_DIR"
+if [[ "$RUN_ID_SET" -eq 0 ]]; then
+  RUN_ID="$(basename "$CAMPAIGN_DIR")"
+fi
+
+LOG_DIR="$CAMPAIGN_DIR/logs"
+PROGRESS_DIR="$CAMPAIGN_DIR/progress"
+PARTIAL_DIR="$CAMPAIGN_DIR/partials"
+if [[ "$OUTPUT_DIR_REL" == "." ]]; then
+  PARTIAL_DIR_REL="partials"
+else
+  PARTIAL_DIR_REL="$OUTPUT_DIR_REL/partials"
+fi
+
+mkdir -p "$LOG_DIR" "$PROGRESS_DIR" "$PARTIAL_DIR"
 export OUTREACH_PROGRESS_DIR="$PROGRESS_DIR"
 
 USE_TUI=0
@@ -486,9 +517,7 @@ echo "companies:  ${#COMPANIES[@]}"
 echo "jobs:       $JOBS"
 echo "rows:       ${ROWS}+"
 echo "run_id:     $RUN_ID"
-echo "logs:       $LOG_DIR"
-echo "output:     $OUTPUT_DIR"
-echo "progress:   $PROGRESS_DIR"
+echo "campaign:   $OUTPUT_DIR_REL"
 echo "model:      $MODEL"
 echo "runner:     $RUNNER"
 if [[ "$USE_TUI" -eq 1 ]]; then
@@ -524,13 +553,15 @@ run_one() {
   slug="$(slugify "$company")"
   local log="$LOG_DIR/${slug}.log"
   local final_csv_rel="$OUTPUT_DIR_REL/${slug}.csv"
+  local partial_csv_rel="$PARTIAL_DIR_REL/${slug}.partial.csv"
   if [[ "$OUTPUT_DIR_REL" == "." ]]; then
     final_csv_rel="${slug}.csv"
+    partial_csv_rel="partials/${slug}.partial.csv"
   fi
   local csv="$REPO_ROOT/$final_csv_rel"
-  local partial_csv="$REPO_ROOT/${slug}.partial.csv"
+  local partial_csv="$REPO_ROOT/$partial_csv_rel"
   local prompt
-  prompt="$(build_prompt "$company" "$slug" "$ORG_TEXT" "$ROWS" "$final_csv_rel")"
+  prompt="$(build_prompt "$company" "$slug" "$ORG_TEXT" "$ROWS" "$final_csv_rel" "$partial_csv_rel")"
 
   local prompt_file
   prompt_file="$(mktemp)"
@@ -541,8 +572,9 @@ run_one() {
   if [[ "$DRY_RUN" -eq 1 ]]; then
     {
       echo "=== DRY RUN: $company ==="
-      echo "log: $log"
-      echo "csv: $csv"
+      echo "log: $OUTPUT_DIR_REL/logs/${slug}.log"
+      echo "csv: $final_csv_rel"
+      echo "partial: $partial_csv_rel"
       echo "command:"
       printf '  %s\n' "$cmd_str"
       echo "prompt:"
@@ -557,7 +589,7 @@ run_one() {
 
   progress_company_running "$slug" "$company" "$partial_csv"
   if [[ "$USE_TUI" -eq 0 ]]; then
-    echo "[start] $company  (log: logs/outreach/${slug}.log)"
+    echo "[start] $company  (log: $OUTPUT_DIR_REL/logs/${slug}.log)"
   fi
   set +e
   (
@@ -680,18 +712,18 @@ if [[ $GOT_ANY -eq 0 && $FAILED -eq 0 ]]; then
   FAILED=1
 fi
 
+echo
+echo "Saved to folder ${OUTPUT_DIR_REL}/"
+
 if [[ "$DRY_RUN" -eq 1 ]]; then
-  echo
   echo "dry-run complete — no agents launched."
   exit 0
 fi
 
 if [[ $FAILED -ne 0 || "$WATCH_EC" -ne 0 ]]; then
-  echo
   echo "one or more companies failed or undershot target (${ROWS}+)." >&2
   exit 1
 fi
 
-echo
 echo "all companies ok."
 exit 0

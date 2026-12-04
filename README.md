@@ -105,14 +105,17 @@ Manual orchestration (when you already have a company list):
   Company1 Company2
 ```
 
-On an interactive TTY the orchestrator opens a **progress TUI** (`progress.py watch`) while headless agents run. Use `--no-tui` for plain logs, or watch from another pane:
+On an interactive TTY the orchestrator opens a **progress TUI** while headless agents run (`--no-tui` for plain logs). Each campaign writes into one timestamped folder:
 
-```bash
-python3 skills/university-partner-outreach/scripts/progress.py watch outreach-runs/<run_id>
-python3 skills/university-partner-outreach/scripts/progress.py demo mid-run
+```text
+outreach-final-csvs-<timestamp>/
+  *.csv           # final deliverables ({slug}.csv)
+  partials/       # working {slug}.partial.csv
+  progress/       # status.json + companies/
+  logs/           # per-company agent logs + .result
 ```
 
-Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Live run state lives in `outreach-runs/<run_id>/` (gitignored). Past runs are tracked in `outreach-registry/` (gitignored), including `entities.json` for canonical company/org IDs. Pass `--org-id` / `OUTREACH_ORG_ID` so registry dedupe survives org-profile rewording (text-hash `org_key` is only a fallback).
+The script ends with `Saved to folder outreach-final-csvs-<timestamp>/`. Past runs are tracked in `outreach-registry/` (gitignored). Pass `--org-id` / `OUTREACH_ORG_ID` so registry dedupe survives org-profile rewording.
 
 Runner selection (platform agnostic):
 

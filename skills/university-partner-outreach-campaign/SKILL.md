@@ -58,7 +58,7 @@ Progress:
 - [ ] 4. Registry filter — drop (company, org) pairs already researched
 - [ ] 5. Confirm final list (optional; skip if user said "just run")
 - [ ] 6. Run orchestrate-outreach.sh
-- [ ] 7. Summarize: output folder, per-company status, skipped-from-registry count
+- [ ] 7. Relay orchestrator stdout (includes per-company table + `Saved to folder …/`); note skipped-from-registry count
 ```
 
 ### 4. Registry filter
@@ -107,39 +107,15 @@ CSV filenames stay slugified from the **display name**; entity IDs are for dedup
 From the workspace root:
 
 ```bash
-OUTPUT_DIR="outreach-final-csvs-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$OUTPUT_DIR"
-
 bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
   --org "ORG PROFILE TEXT" \
   --org-id my-org \
   --rows 100 \
   --jobs 3 \
-  --run-id "$(basename "$OUTPUT_DIR")" \
-  --output-dir "$OUTPUT_DIR" \
   -f /path/to/companies.txt
 ```
 
-
-Or pass companies as positional args. The orchestrator:
-
-- Launches one agent run per company (concurrency via `--jobs`)
-- Uses `OUTREACH_RUNNER` for CLI selection (`auto`, `cursor-agent`, `claude-code`, `codex-cli`, or `custom`)
-- For `custom`, uses `OUTREACH_RUN_CMD` template with `{prompt_file}`, `{workspace}`, `{model}`
-- Writes final CSVs to `--output-dir` using slugified filenames (e.g. `Back Market` → `back_market.csv`)
-- Keeps `{slug}.partial.csv` in workspace root for resume/dedupe (e.g. `back_market.partial.csv`)
-- Uses the real company display name in the CSV `Company Name` column
-- Records each result in the registry automatically
-- Writes live progress under `outreach-runs/<run_id>/` (`status.json` + `companies/*.json`) and sets `OUTREACH_PROGRESS_DIR` for child agents/scripts
-- On an interactive TTY, auto-starts `progress.py watch` while agents run (pass `--no-tui` for plain `[start]`/`[done]` logs only)
-- Exits non-zero if any company failed, but still records all results
-
-Side-pane watch (when TUI is off or you are not on the orchestrator TTY):
-
-```bash
-python3 skills/university-partner-outreach/scripts/progress.py watch outreach-runs/<run_id>
-python3 skills/university-partner-outreach/scripts/progress.py demo mid-run   # fixture preview
-```
+Or pass companies as positional args. The orchestrator owns the campaign folder layout, progress TUI, registry writes, and the final `Saved to folder …/` line — do not re-derive paths in chat. Optional: `--output-dir`, `--run-id`, `--no-tui`, `--dry-run`.
 
 **Dry run** (verify prompts without launching agents):
 
@@ -150,17 +126,7 @@ bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh
 
 ### 7. Deliver
 
-Return to the user:
-
-- **Output folder path** (absolute or workspace-relative)
-- Per-company summary: company, status, rows delivered
-- Count skipped from registry
-- Count successful / under_target / email_fail_fast / failed
-- Note any partial batch failure (some CSVs may still be usable)
-
-Example:
-
-> Output folder: `outreach-final-csvs-20260727-034500/` — 12/15 successful, 2 under_target, 1 email_fail_fast. Skipped 3 companies already in registry.
+Relay the orchestrator summary (company table + `Saved to folder …/`). Add only what the script does not know: registry skip count, and any discovery notes.
 
 ## Registry status tags
 
@@ -187,7 +153,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 1. **Do not research companies yourself** when orchestrating — delegate via the script.
 2. **Externalize company lists** to a temp file (`/tmp/campaign-companies.txt`) rather than pasting long lists into chat.
 3. **One orchestrator invocation** per campaign run; do not launch per-company agents manually unless debugging.
-4. **Quiet progress** — rely on the progress TUI / `outreach-runs/` status files; short chat status when orchestrator starts and finishes; no per-company narration unless the user asks.
+4. **Quiet progress** — let the orchestrator TUI / campaign-folder progress files carry live status; short chat status when the script starts and finishes; no per-company narration unless the user asks.
 
 ## Relationship to per-company skill
 
@@ -196,7 +162,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 | Org gate for the whole batch | Org gate for a single company (skipped when orchestrator provides org) |
 | Discover / filter companies | Research one company |
 | Run orchestrator | Execute research workflow |
-| Return output folder | Write one slugified CSV (e.g. `stripe.csv`; `Company Name` column uses display name) |
+| Run orchestrator; relay `Saved to folder …/` | Write one slugified CSV into the campaign folder (display name in `Company Name` column) |
 
 ## References
 

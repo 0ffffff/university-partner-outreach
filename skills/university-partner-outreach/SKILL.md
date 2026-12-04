@@ -27,7 +27,7 @@ Do not invent people, titles, or mailboxes. **Email is required** — a row with
 Research burns tokens. Prefer **scripts for harvest + email**; keep the LLM for niche planning and batch judgment:
 
 1. **Scripts first.** Use `scripts/harvest_*.py`, `filter_candidates.py`, and `email_*.py` / `apply_emails.py` instead of open-ended per-person web search. Do not one-person-per-search.
-2. **Externalize state.** Append keepers to `{Company Name}.partial.csv` (or slug partial in campaign mode). Do not paste the growing list into chat. Deduplicate against the file.
+2. **Externalize state.** Append keepers to the partial path from the prompt (`{Company Name}.partial.csv` solo, or campaign `…/partials/{slug}.partial.csv`). Do not paste the growing list into chat. Deduplicate against the file.
 3. **Load refs on demand only.**
    - [references/niche-roles.md](references/niche-roles.md) — matching niche row(s) only
    - [references/email-accuracy.md](references/email-accuracy.md) — pattern lock + script corroboration
@@ -38,7 +38,7 @@ Research burns tokens. Prefer **scripts for harvest + email**; keep the LLM for 
 6. **Quiet progress.** Prefer `scripts/progress.py` run-state over chat narration; short chat status only every ~25 keepers or when blocked.
 7. **Pattern once + SMTP sample.** Lock from evidence, corroborate with `email_verify.py spotcheck`, then generate via script — no per-row pattern rediscovery or bulk quoted-email searches.
 8. **Parent-only tracker.** Only the top-level agent runs `scripts/track.py`, once per run (telemetry only — never shown in the progress UI).
-9. **Parent-only progress state.** Init/patch `outreach-runs/<run_id>/` via `scripts/progress.py` from the parent agent only (never subagents).
+9. **Parent-only progress state.** Init/patch via `scripts/progress.py` from the parent agent only (never subagents). Campaign mode: reuse `OUTREACH_PROGRESS_DIR` from the orchestrator (under the campaign folder).
 
 ## Output schema
 
@@ -90,15 +90,13 @@ After the org gate clears (or immediately with `--waiting-org` if still blocked)
 
 ```bash
 RUN_DIR="${OUTREACH_PROGRESS_DIR:-outreach-runs/$(date +%Y%m%d-%H%M%S)}"
-# if OUTREACH_PROGRESS_DIR unset:
+# if OUTREACH_PROGRESS_DIR unset (single-company, not under orchestrator):
 python3 <skill-dir>/scripts/progress.py init "$RUN_DIR" \
   --company "{Company}" --org "{University org}" --rows {N}
 export OUTREACH_PROGRESS_DIR="$RUN_DIR"
 ```
 
-Print a one-line side-pane hint (do not try to open a TUI inside Cursor/Claude chat):
-
-> watch: `python3 <skill-dir>/scripts/progress.py watch "$OUTREACH_PROGRESS_DIR"`
+For a side-pane watch (do not open a TUI inside Cursor/Claude chat): `python3 <skill-dir>/scripts/progress.py watch "$OUTREACH_PROGRESS_DIR"`
 
 Patch phases as you go (`--phase niche|harvest|filter|pattern|verify|keepers`, `--phase-done deliver`, `--blocker`, `--fail-fast-reason`, `--partial-csv`, `--final-csv`). Harvest/filter/email scripts also patch when `OUTREACH_PROGRESS_DIR` is set.
 

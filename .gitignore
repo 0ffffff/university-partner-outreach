@@ -9,7 +9,7 @@ venv/
 *.partial.csv
 !examples/sample-outreach-schema.csv
 outreach-registry/
-outreach-runs/
-outreach-final-csvs-*/
-logs/outreach/
+outreach-runs/          # legacy progress roots
+outreach-final-csvs-*/  # campaign folders (csvs + progress/ + logs/ + partials/)
+logs/outreach/          # legacy shared log dir
 .bakeoff-tokens/
