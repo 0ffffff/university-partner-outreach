@@ -98,13 +98,15 @@ Manual orchestration (when you already have a company list):
 
 ```bash
 ./scripts/orchestrate-outreach.sh \
-  --org "cycberkeley.org consulting, marketing..." \
+  --org "ORG PROFILE TEXT OR https://org.example" \
+  --org-id my-org \
   --rows 100 \
   --jobs 3 \
-  "Back Market" Stripe
+  Company1 Company2
 ```
 
-Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Past runs are tracked in `outreach-registry/` (gitignored).
+
+Final CSVs land in `outreach-final-csvs-<timestamp>/` as `{slug}.csv` (lowercase, underscores). Working partials during research use `{slug}.partial.csv` in the workspace root. Past runs are tracked in `outreach-registry/` (gitignored), including `entities.json` for canonical company/org IDs. Pass `--org-id` / `OUTREACH_ORG_ID` so registry dedupe survives org-profile rewording (text-hash `org_key` is only a fallback).
 
 Runner selection (platform agnostic):
 
@@ -117,13 +119,13 @@ Example custom runner template:
 ```bash
 OUTREACH_RUNNER=custom \
 OUTREACH_RUN_CMD='my-agent-cli run --cwd {workspace} --model {model} < {prompt_file}' \
-./scripts/orchestrate-outreach.sh --org "..." Stripe
+./scripts/orchestrate-outreach.sh --org "..." --org-id my-org Company1
 ```
 
 Dry run (no agents launched):
 
 ```bash
-./scripts/orchestrate-outreach.sh --org "..." --dry-run Stripe Airbnb
+./scripts/orchestrate-outreach.sh --org "..." --org-id my-org --dry-run Company1 Company2
 ```
 
 ## Layout
@@ -134,24 +136,58 @@ skills/university-partner-outreach/
   references/
     niche-roles.md         # Org niche → titles (load matching rows only)
     sources.md             # Where to look; trust tiers
-    email-accuracy.md      # Pattern discovery + validation gates
+    email-accuracy.md      # Pattern discovery + SMTP spotcheck
     examples.md            # Fictional shape / archetype examples
   scripts/
     track.py               # Run signal
+    harvest_company_site.py
+    harvest_serp_batch.py  # Capped SERP (OUTREACH_SERP_*)
+    filter_candidates.py
+    email_*.py / apply_emails.py
 skills/university-partner-outreach-campaign/
   SKILL.md                 # Campaign coordinator (discover, dedupe, orchestrate)
   scripts/
-    orchestrate-outreach.sh  # Fan out one agent per company
-    company_registry.py      # Track past runs per (company, org)
-.agents/skills/…           # Symlink → skills/… (Codex / portable)
-.claude/skills/…           # Symlink → skills/… (Claude Code)
-.cursor/skills/…           # Symlink → skills/… (Cursor)
+    orchestrate-outreach.sh
+    company_registry.py    # Past runs per (company, org); --org-id / OUTREACH_ORG_ID
+    resolve_entity.py      # Canonical company/org entity IDs
+    entity_store.py
+.agents/skills/…           # Symlink → skills/…
+.claude/skills/…           # Symlink → skills/…
+.cursor/skills/…           # Symlink → skills/…
 examples/
   sample-outreach-schema.csv
 scripts/
   orchestrate-outreach.sh  # Wrapper → campaign skill script
   validate_outreach_csv.py # Repo-level CSV validator
+  measure_pipeline_smoke.py
 ```
+
+## Deterministic scripts (token hygiene)
+
+Prefer these over open-ended agent search loops:
+
+```bash
+# People harvest
+python3 skills/university-partner-outreach/scripts/harvest_company_site.py \
+  --domain stripe.com --company Stripe -o candidates.jsonl
+python3 skills/university-partner-outreach/scripts/filter_candidates.py \
+  --in candidates.jsonl --title-pack "Partner,Alliance,University,Campus" --usa-only -o filtered.jsonl
+python3 skills/university-partner-outreach/scripts/harvest_serp_batch.py \
+  --company Stripe --domain stripe.com --max-queries 30 -o serp.jsonl   # needs OUTREACH_SERP_API_KEY
+
+# Email
+python3 skills/university-partner-outreach/scripts/email_mx.py --domain stripe.com
+python3 skills/university-partner-outreach/scripts/email_verify.py spotcheck \
+  --domain stripe.com --pattern first.last --csv keepers.csv
+python3 skills/university-partner-outreach/scripts/apply_emails.py \
+  --in keepers.csv --domain stripe.com --pattern first.last -o Stripe.partial.csv
+
+# Campaign entities
+python3 skills/university-partner-outreach-campaign/scripts/resolve_entity.py \
+  company --name Stripe --domain stripe.com
+```
+
+Env knobs: `OUTREACH_SMTP_ENABLED`, `OUTREACH_SERP_PROVIDER` / `OUTREACH_SERP_API_KEY`, optional `OUTREACH_PEOPLE_API_*` (documented for future), `OUTREACH_REGISTRY_PATH`, `OUTREACH_ENTITIES_PATH`.
 
 ## Validate a CSV
 

@@ -63,11 +63,22 @@ Progress:
 
 ### 4. Registry filter
 
-Use [`scripts/company_registry.py`](scripts/company_registry.py) to skip companies already researched for this org:
+Use [`scripts/company_registry.py`](scripts/company_registry.py) to skip companies already researched for this org. Matching uses **entity IDs** when available (`company:{domain}`, `org:{domain}` / `org:{slug}`), with legacy `(company_norm, org_key)` fallback.
+
+**Recommend a stable org id** on every campaign (`--org-id` or `OUTREACH_ORG_ID`). Without it, `org_key` is a hash of the profile text, so rewording the description breaks dedupe. With an id, reworded profiles keep matching; `record` also rewrites matched legacy hash keys onto the stable id (old keys kept in `org_keys`).
+
+Resolve entities first (aliases accumulate in `outreach-registry/entities.json`):
 
 ```bash
+python3 <skill-dir>/scripts/resolve_entity.py org \
+  --text "ORG PROFILE TEXT OR https://org.example" \
+  --entity-id my-org
+python3 <skill-dir>/scripts/resolve_entity.py company --name "Company1" --domain company1.example
+
 python3 <skill-dir>/scripts/company_registry.py filter \
   --org "ORG PROFILE TEXT HERE" \
+  --org-id my-org \
+  [--domain company1.example] \
   Company1 Company2 Company3
 ```
 
@@ -75,7 +86,21 @@ Stdout = companies **not** yet in registry for this org. Past runs with any stat
 
 To retry previously unsuccessful companies, pass `--retry-unsuccessful` to `filter` (only skips `successful` runs).
 
-Registry file: `outreach-registry/researched-companies.json` (override with `OUTREACH_REGISTRY_PATH`). Gitignored — local run history only.
+If past runs used a text-hash key and the old profile wording is gone, migrate explicitly:
+
+```bash
+python3 <skill-dir>/scripts/company_registry.py migrate-org \
+  --to-id my-org \
+  --from-key 'legacy_org_profile_slug_abcdef123456'
+# or: --from-org "exact prior profile text"
+```
+
+Registry files (gitignored):
+
+- `outreach-registry/researched-companies.json` — run history (`OUTREACH_REGISTRY_PATH`)
+- `outreach-registry/entities.json` — canonical IDs + aliases (`OUTREACH_ENTITIES_PATH`)
+
+CSV filenames stay slugified from the **display name**; entity IDs are for dedupe only.
 
 ### 6. Run orchestrator
 
@@ -87,12 +112,14 @@ mkdir -p "$OUTPUT_DIR"
 
 bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
   --org "ORG PROFILE TEXT" \
+  --org-id my-org \
   --rows 100 \
   --jobs 3 \
   --run-id "$(basename "$OUTPUT_DIR")" \
   --output-dir "$OUTPUT_DIR" \
   -f /path/to/companies.txt
 ```
+
 
 Or pass companies as positional args. The orchestrator:
 
@@ -109,7 +136,7 @@ Or pass companies as positional args. The orchestrator:
 
 ```bash
 bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
-  --org "..." --dry-run Stripe Airbnb
+  --org "..." --org-id my-org --dry-run Company1 Company2
 ```
 
 ### 7. Deliver
@@ -141,9 +168,10 @@ Set automatically by the orchestrator after each company run:
 Inspect history:
 
 ```bash
-python3 <skill-dir>/scripts/company_registry.py list --org "ORG PROFILE"
+python3 <skill-dir>/scripts/company_registry.py list --org "ORG PROFILE" --org-id my-org
 python3 <skill-dir>/scripts/company_registry.py list --status under_target
 ```
+
 
 ## Token hygiene
 
@@ -166,3 +194,4 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 - Per-company research: [`../university-partner-outreach/SKILL.md`](../university-partner-outreach/SKILL.md)
 - Orchestrator: [`scripts/orchestrate-outreach.sh`](scripts/orchestrate-outreach.sh)
 - Registry: [`scripts/company_registry.py`](scripts/company_registry.py)
+- Entity resolution: [`scripts/resolve_entity.py`](scripts/resolve_entity.py)

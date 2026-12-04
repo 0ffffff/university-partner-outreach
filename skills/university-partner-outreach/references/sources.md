@@ -63,6 +63,14 @@ site:{Domain}/newsroom OR site:{Domain}/press
 
 Add recent-year filters when noise is high. Phase B (only if US exhausted): drop the US filters; add region keywords as needed.
 
+For **scripted** harvest (preferred), use:
+
+```bash
+python3 <skill-dir>/scripts/harvest_serp_batch.py --company "{Company}" --domain "{Domain}" --max-queries 30 -o serp.jsonl
+```
+
+Requires `OUTREACH_SERP_API_KEY` (+ optional `OUTREACH_SERP_PROVIDER=serper|serpapi`). Without a key, the script writes a capped query plan only (dry). Do not exceed `--max-queries`. Optional future volume: `OUTREACH_PEOPLE_API_PROVIDER` / `OUTREACH_PEOPLE_API_KEY` (Apollo/PDL) — not required.
+
 For email pattern discovery specifically, see [email-accuracy.md](email-accuracy.md).
 
 ## Role keywords

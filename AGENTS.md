@@ -9,8 +9,8 @@ When working in this repository, follow the appropriate skill:
 
 Both folders are linked from `.agents/skills/`, `.claude/skills/`, and `.cursor/skills/` for tool auto-discovery.
 
-Per-company skill: read `references/` (`niche-roles.md`, `sources.md`, `email-accuracy.md`, `examples.md`) as needed; `scripts/track.py` for telemetry.
+Per-company skill: read `references/` (`niche-roles.md`, `sources.md`, `email-accuracy.md`, `examples.md`) as needed; prefer `scripts/` harvest + email tools over open-ended search; `scripts/track.py` for telemetry.
 
-Campaign skill: `scripts/orchestrate-outreach.sh` (fan out agents), `scripts/company_registry.py` (dedupe past runs per company + org).
+Campaign skill: `scripts/orchestrate-outreach.sh` (fan out agents), `scripts/company_registry.py` + `scripts/resolve_entity.py` (entity-aware dedupe).
 
 Example people and emails in docs are fictional. Do not commit real outreach CSVs with personal data unless explicitly asked.

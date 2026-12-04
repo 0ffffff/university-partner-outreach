@@ -88,22 +88,25 @@ Apply rules consistently. Document company-specific exceptions when public examp
 
 **Collision rule:** If two people would generate the same address, do not emit both as patterned emails; find verified addresses or drop the ambiguous one.
 
-## Step D — Per-address verification (best effort)
+## Step D — Corroborate pattern (scripts), then generate
 
-True SMTP mailbox probe is often blocked and can look abusive. Prefer passive checks:
+After locking a pattern from evidence (Step B), **do not** burn tokens on per-person `"quoted email"` web searches for the whole list. Use scripts:
 
-1. **Exact-string web search**: `"jane.doe@acme.com"` — hits on company site, talks, PDFs, GitHub → verified.
-2. **Consistency**: address matches locked pattern and domain.
-3. **Staleness**: email on an old slide is weak if they may have left — pair with current employment check.
-4. **Catch-all domains**: if the domain accepts all local parts, patterned emails won’t bounce but may never be read. Note this risk; still prefer correct pattern.
-5. Do **not** claim “mailbox exists” unless you have a real verifier result the user authorized. Say “pattern-derived” vs “publicly listed”.
+1. **`email_mx.py --domain {domain}`** — MX present? Catch-all?
+2. **`email_verify.py spotcheck --domain … --pattern {locked} --csv keepers.csv --known-email …`** — SMTP sample (default ~8) of patterned addresses **plus** publicly verified examples.
+   - **converge** → bulk-generate with `apply_emails.py` / locked pattern.
+   - **diverge** or **smtp_inconclusive** → `email_verify.py escalate` on a few known employees (try alternate permutations). Keep options open; do not silently invent folklore.
+   - **catch_all** → SMTP accepts prove nothing; use `email_passive.py` (Gravatar / optional GitHub) as weak positives only; still prefer research-locked pattern + verified examples.
+3. Passive checks still valid: exact-string search for a **small sample**, consistency with locked pattern, employment freshness.
+4. Do **not** claim “mailbox exists” unless a verifier returned accept on a non-catch-all domain. Label internally as `verified` vs `pattern_high`.
+5. Disable SMTP with `OUTREACH_SMTP_ENABLED=0` when port 25 is blocked; treat as inconclusive and rely on research lock + verified emails.
 
 ### Confidence labels (internal; optional column only if user asks)
 
 | Label | Meaning |
 |-------|---------|
 | `verified` | Public listing or authoritative doc for that person |
-| `pattern_high` | Locked high-confidence pattern + clean name mapping |
+| `pattern_high` | Locked high-confidence pattern + clean name mapping (+ SMTP converge when available) |
 | `pattern_medium` | Medium pattern confidence or awkward name |
 | `unverified` | Should not appear in the CSV Email column — drop the row |
 
@@ -141,7 +144,7 @@ Use when a public source shows a non-default local part (e.g. `alex.kim@` instea
 [ ] ≥3 example addresses OR (aggregator dominant % + ≥1 example)
 [ ] Pattern locked; conflicts resolved — OR verified-only / fail-fast
 [ ] Normalization rules written for hyphens/particles (from examples)
-[ ] Sample 3 patterned emails searched as "quoted" strings
-[ ] Only then generate patterned Email cells for the rest
+[ ] email_mx.py + email_verify.py spotcheck (escalate if diverge/inconclusive)
+[ ] apply_emails.py for bulk rows — no per-row quoted-email search loop
 [ ] Drop any person without verified or pattern-derived email before delivery
 ```
