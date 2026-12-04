@@ -13,6 +13,7 @@ RUN_ID="$(date +%Y%m%d-%H%M%S)"
 
 ORG_TEXT=""
 ORG_FILE=""
+ORG_ID="${OUTREACH_ORG_ID:-}"
 COMPANIES_FILE=""
 JOBS="${OUTREACH_JOBS:-3}"
 ROWS="${OUTREACH_ROWS:-100}"
@@ -28,7 +29,7 @@ usage() {
 Usage:
   orchestrate-outreach.sh --org "..." Company1 Company2 ...
   orchestrate-outreach.sh --org-file org-profile.md -f companies.txt
-  echo -e "Stripe\nAirbnb" | orchestrate-outreach.sh --org "..."
+  echo -e "Company1\nCompany2" | orchestrate-outreach.sh --org "..." --org-id my-org
 
 Fan out one agent CLI process per company. Each agent runs the
 university-partner-outreach skill against the same university org profile
@@ -47,6 +48,7 @@ Options:
   -j, --jobs N         Max concurrent agents (default: 3, or OUTREACH_JOBS)
   --rows N             Target row count per company (default: 100, or OUTREACH_ROWS)
   --run-id ID          Campaign run id for registry (default: timestamp)
+  --org-id SLUG        Stable org id for registry dedupe (or OUTREACH_ORG_ID)
   --output-dir PATH    Directory for final CSVs (default: ./outreach-final-csvs-<timestamp>)
   --skip-registry      Do not record results in company_registry.py
   --dry-run            Print prompts / commands only; do not launch agents
@@ -60,6 +62,7 @@ Env:
   OUTREACH_RUNNER      Runner adapter: auto|cursor-agent|claude-code|codex-cli|custom
   OUTREACH_RUN_CMD     Required when OUTREACH_RUNNER=custom. Command template with:
                        {prompt_file} {workspace} {model}
+  OUTREACH_ORG_ID      Stable org slug for registry (recommended; avoids text-hash drift)
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
 EOF
 }
@@ -224,13 +227,18 @@ record_registry() {
   [[ "$DRY_RUN" -eq 1 ]] && return 0
   local registry_status
   registry_status="$(map_registry_status "$status")"
-  python3 "$REGISTRY_SCRIPT" record \
-    --org "$ORG_TEXT" \
-    --company "$company" \
-    --run-id "$RUN_ID" \
-    --status "$registry_status" \
-    --rows "$rows" \
+  local record_args=(
+    --org "$ORG_TEXT"
+    --company "$company"
+    --run-id "$RUN_ID"
+    --status "$registry_status"
+    --rows "$rows"
     --csv "$csv_rel"
+  )
+  if [[ -n "$ORG_ID" ]]; then
+    record_args+=(--org-id "$ORG_ID")
+  fi
+  python3 "$REGISTRY_SCRIPT" record "${record_args[@]}"
 }
 
 # --- parse args ---
@@ -249,6 +257,11 @@ while [[ $# -gt 0 ]]; do
     --org-file)
       [[ $# -ge 2 ]] || die "--org-file requires a path"
       ORG_FILE="$2"
+      shift 2
+      ;;
+    --org-id)
+      [[ $# -ge 2 ]] || die "--org-id requires a value"
+      ORG_ID="$2"
       shift 2
       ;;
     -f|--file)
