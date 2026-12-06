@@ -105,7 +105,7 @@ Manual orchestration (when you already have a company list):
   Company1 Company2
 ```
 
-On an interactive TTY the orchestrator opens a **progress TUI** while headless agents run (`--no-tui` for plain logs). Each campaign writes into one timestamped folder:
+On an interactive TTY the orchestrator opens a **progress TUI** in-process while headless agents run. Agent-launched / non-TTY campaigns auto-open an **external terminal** watcher on `<campaign>/progress` (`--no-tui` or `OUTREACH_NO_TUI=1` disables both; `OUTREACH_EXTERNAL_TUI=never` skips only the external open). Each campaign writes into one timestamped folder:
 
 ```text
 outreach-final-csvs-<timestamp>/

@@ -115,7 +115,25 @@ bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh
   -f /path/to/companies.txt
 ```
 
-Or pass companies as positional args. The orchestrator owns the campaign folder layout, progress TUI, registry writes, and the final `Saved to folder …/` line — do not re-derive paths in chat. Optional: `--output-dir`, `--run-id`, `--no-tui`, `--dry-run`.
+Or pass companies as positional args. The orchestrator owns the campaign folder layout, progress TUI, registry writes, and the final `Saved to folder …/` line — do not re-derive paths in chat. Optional: `--output-dir`, `--run-id`, `--dry-run`. Pass `--no-tui` **only** when the user asks for no UI.
+
+**Progress TUI (orchestrator-owned):**
+
+| Launch context | Behavior |
+|----------------|----------|
+| Interactive TTY (human in a real terminal) | In-process `progress.py watch` while agents run in the background |
+| Agent session / non-TTY stdout (typical Claude Code, Codex, Cursor Agent, Grok Build) | Best-effort **external** Terminal/iTerm (or Linux terminal emulator) window running `progress.py watch <campaign>/progress --exit-status` |
+| `--no-tui`, `OUTREACH_NO_TUI=1`, `--dry-run`, or `OUTREACH_EXTERNAL_TUI=never` on non-TTY | No TUI; plain `[start]`/`[done]` logs (and a copy-pasteable watch command if external open was desired but failed) |
+
+`OUTREACH_EXTERNAL_TUI=auto|always|never` (default `auto`) controls external open. Do **not** render the Rich/ANSI TUI inside the agent chat transcript.
+
+**Anti-patterns for agents:**
+
+- Do **not** pass `--no-tui` by default. Redirected stdout does **not** mean “no UI” — the orchestrator opens an external terminal in that case.
+- Prefer letting the orchestrator own TUI / external-TUI. Do not invent a separate watch pipeline unless detaching.
+- If you must detach the orchestrator (`nohup`, new session, log redirect), still rely on its external-terminal auto-open, **or** once `<campaign>/progress` exists immediately open the same watch in an external terminal:
+  `python3 skills/university-partner-outreach/scripts/progress.py watch <campaign>/progress --exit-status`
+- Tell the user where the TUI opened (Terminal window) and the campaign `progress/` path.
 
 **Dry run** (verify prompts without launching agents):
 
@@ -126,7 +144,7 @@ bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh
 
 ### 7. Deliver
 
-Relay the orchestrator summary (company table + `Saved to folder …/`). Add only what the script does not know: registry skip count, and any discovery notes.
+Relay the orchestrator summary (company table + `Saved to folder …/`). Note that the progress TUI opened in an external Terminal (or that watch is at `<campaign>/progress`) when relevant. Add only what the script does not know: registry skip count, and any discovery notes.
 
 ## Registry status tags
 
@@ -153,7 +171,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 1. **Do not research companies yourself** when orchestrating — delegate via the script.
 2. **Externalize company lists** to a temp file (`/tmp/campaign-companies.txt`) rather than pasting long lists into chat.
 3. **One orchestrator invocation** per campaign run; do not launch per-company agents manually unless debugging.
-4. **Quiet progress** — let the orchestrator TUI / campaign-folder progress files carry live status; short chat status when the script starts and finishes; no per-company narration unless the user asks.
+4. **Quiet progress** — let the orchestrator own the progress TUI (in-process on a TTY, external Terminal when launched from an agent/non-TTY). Do not pass `--no-tui` unless the user asks; do not dump Rich/ANSI into chat. Short chat status when the script starts and finishes (mention where the TUI opened + `progress/` path); no per-company narration unless the user asks.
 
 ## Relationship to per-company skill
 

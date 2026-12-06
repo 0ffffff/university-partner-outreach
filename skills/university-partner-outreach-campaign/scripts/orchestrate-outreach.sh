@@ -22,6 +22,11 @@ ROWS="${OUTREACH_ROWS:-100}"
 DRY_RUN=0
 SKIP_REGISTRY=0
 NO_TUI=0
+if [[ "${OUTREACH_NO_TUI:-0}" == "1" ]]; then
+  NO_TUI=1
+fi
+EXTERNAL_TUI="${OUTREACH_EXTERNAL_TUI:-auto}" # auto|always|never
+TUI_MODE=off # off|inline|external
 MODEL="${OUTREACH_MODEL:-auto}"
 OUTPUT_DIR="${OUTREACH_OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
 RUNNER="${OUTREACH_RUNNER:-auto}"
@@ -76,6 +81,11 @@ Env:
   OUTREACH_ORG_ID      Stable org slug for registry (recommended; avoids text-hash drift)
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
   OUTREACH_PROGRESS_DIR   Set by this script to <campaign>/progress for agents/scripts
+  OUTREACH_NO_TUI      Set to 1 to disable progress TUI / external watch (same as --no-tui)
+  OUTREACH_EXTERNAL_TUI   auto (default): open an external terminal watch when stdout
+                       is not a TTY; always: always open external; never: never open
+                       external (interactive TTY still gets in-process watch)
+  OUTREACH_TERMINAL    Optional macOS override: terminal|iterm (default: follow TERM_PROGRAM)
 EOF
 }
 
@@ -331,6 +341,102 @@ progress_complete_run() {
   python3 "$PROGRESS_SCRIPT" patch "$PROGRESS_DIR" --complete-run >/dev/null 2>&1 || true
 }
 
+applescript_escape() {
+  # Escape for double-quoted AppleScript string literals.
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+watch_command() {
+  printf 'python3 %s watch %s --exit-status' \
+    "$(shell_escape "$PROGRESS_SCRIPT")" \
+    "$(shell_escape "$PROGRESS_DIR")"
+}
+
+print_watch_hint() {
+  echo "Watch progress: $(watch_command)"
+}
+
+open_external_progress_watch() {
+  # Best-effort: open a real terminal window running progress.py watch.
+  # Never abort the campaign if the UI cannot open.
+  local cmd
+  cmd="$(watch_command)"
+  local os
+  os="$(uname -s 2>/dev/null || echo unknown)"
+
+  if [[ "$os" == "Darwin" ]]; then
+    local app="Terminal"
+    local prefer="${OUTREACH_TERMINAL:-}"
+    if [[ -z "$prefer" ]]; then
+      case "${TERM_PROGRAM:-}" in
+        iTerm.app) prefer=iterm ;;
+        Apple_Terminal) prefer=terminal ;;
+      esac
+    fi
+    case "$prefer" in
+      iterm|iTerm|iTerm.app)
+        if [[ -d /Applications/iTerm.app || -d "$HOME/Applications/iTerm.app" ]]; then
+          app="iTerm"
+        fi
+        ;;
+    esac
+    local as_cmd
+    as_cmd="$(applescript_escape "$cmd")"
+    if [[ "$app" == "iTerm" ]]; then
+      osascript >/dev/null 2>&1 <<EOF
+tell application "iTerm"
+  activate
+  if (count of windows) = 0 then
+    create window with default profile
+  else
+    tell current window
+      create tab with default profile
+    end tell
+  end if
+  tell current session of current window
+    write text "${as_cmd}"
+  end tell
+end tell
+EOF
+    else
+      osascript >/dev/null 2>&1 <<EOF
+tell application "Terminal"
+  activate
+  do script "${as_cmd}"
+end tell
+EOF
+    fi
+    return $?
+  fi
+
+  # Linux best-effort (no Windows path — keep overhead low).
+  local title="outreach progress"
+  if command -v x-terminal-emulator >/dev/null 2>&1; then
+    x-terminal-emulator -T "$title" -e bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
+  if command -v gnome-terminal >/dev/null 2>&1; then
+    gnome-terminal --title "$title" -- bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
+  if command -v kitty >/dev/null 2>&1; then
+    kitty --title "$title" bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
+  if command -v konsole >/dev/null 2>&1; then
+    konsole -e bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
+  if command -v xterm >/dev/null 2>&1; then
+    xterm -T "$title" -e bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
+  return 1
+}
+
 # --- parse args ---
 POSITIONAL=()
 while [[ $# -gt 0 ]]; do
@@ -506,9 +612,27 @@ fi
 mkdir -p "$LOG_DIR" "$PROGRESS_DIR" "$PARTIAL_DIR"
 export OUTREACH_PROGRESS_DIR="$PROGRESS_DIR"
 
-USE_TUI=0
-if [[ "$NO_TUI" -eq 0 && "$DRY_RUN" -eq 0 && -t 1 && -f "$PROGRESS_SCRIPT" ]]; then
-  USE_TUI=1
+TUI_MODE=off
+if [[ "$NO_TUI" -eq 0 && "$DRY_RUN" -eq 0 && -f "$PROGRESS_SCRIPT" ]]; then
+  case "$EXTERNAL_TUI" in
+    always)
+      TUI_MODE=external
+      ;;
+    never)
+      if [[ -t 1 ]]; then
+        TUI_MODE=inline
+      else
+        TUI_MODE=off
+      fi
+      ;;
+    auto|*)
+      if [[ -t 1 ]]; then
+        TUI_MODE=inline
+      else
+        TUI_MODE=external
+      fi
+      ;;
+  esac
 fi
 
 echo "workspace:  $REPO_ROOT"
@@ -520,11 +644,19 @@ echo "run_id:     $RUN_ID"
 echo "campaign:   $OUTPUT_DIR_REL"
 echo "model:      $MODEL"
 echo "runner:     $RUNNER"
-if [[ "$USE_TUI" -eq 1 ]]; then
-  echo "tui:        on (progress watch; --no-tui to disable)"
-else
-  echo "tui:        off"
-fi
+case "$TUI_MODE" in
+  inline)
+    echo "tui:        on (inline progress watch; --no-tui / OUTREACH_NO_TUI=1 to disable)"
+    echo "progress:   $PROGRESS_DIR"
+    ;;
+  external)
+    echo "tui:        on (external terminal watch; --no-tui / OUTREACH_NO_TUI=1 to disable)"
+    echo "progress:   $PROGRESS_DIR"
+    ;;
+  *)
+    echo "tui:        off"
+    ;;
+esac
 echo
 
 progress_init_campaign
@@ -588,7 +720,7 @@ run_one() {
   fi
 
   progress_company_running "$slug" "$company" "$partial_csv"
-  if [[ "$USE_TUI" -eq 0 ]]; then
+  if [[ "$TUI_MODE" == "off" ]]; then
     echo "[start] $company  (log: $OUTPUT_DIR_REL/logs/${slug}.log)"
   fi
   set +e
@@ -623,7 +755,7 @@ run_one() {
   write_result "$slug" "$company" "$ec" "$rows_found" "$status"
   record_registry "$company" "$status" "$rows_found" "$final_csv_rel"
   progress_company_done "$slug" "$company" "$status" "$rows_found" "$csv"
-  if [[ "$USE_TUI" -eq 0 ]]; then
+  if [[ "$TUI_MODE" == "off" ]]; then
     echo "[done]  $company  exit=$ec  rows=$rows_found  status=$status"
   fi
   return 0
@@ -671,7 +803,8 @@ dispatch_all() {
   progress_complete_run
 }
 
-if [[ "$USE_TUI" -eq 1 ]]; then
+WATCH_EC=0
+if [[ "$TUI_MODE" == "inline" ]]; then
   dispatch_all &
   DISPATCH_PID=$!
   set +e
@@ -679,9 +812,18 @@ if [[ "$USE_TUI" -eq 1 ]]; then
   WATCH_EC=$?
   set -e
   wait "$DISPATCH_PID" 2>/dev/null || true
+elif [[ "$TUI_MODE" == "external" ]]; then
+  set +e
+  if open_external_progress_watch; then
+    echo "Opened external terminal watching: $PROGRESS_DIR"
+  else
+    echo "Could not open an external terminal for the progress TUI."
+    print_watch_hint
+  fi
+  set -e
+  dispatch_all
 else
   dispatch_all
-  WATCH_EC=0
 fi
 
 echo

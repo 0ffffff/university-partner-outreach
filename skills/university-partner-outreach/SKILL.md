@@ -96,7 +96,7 @@ python3 <skill-dir>/scripts/progress.py init "$RUN_DIR" \
 export OUTREACH_PROGRESS_DIR="$RUN_DIR"
 ```
 
-For a side-pane watch (do not open a TUI inside Cursor/Claude chat): `python3 <skill-dir>/scripts/progress.py watch "$OUTREACH_PROGRESS_DIR"`
+For a side-pane watch (do **not** open a TUI inside Cursor/Claude/agent chat): `python3 <skill-dir>/scripts/progress.py watch "$OUTREACH_PROGRESS_DIR"`. In campaign mode the orchestrator owns this — interactive TTY gets an in-process watch; agent/non-TTY launches auto-open an external Terminal running the same watch. Do not pass `--no-tui` unless the user asks for no UI.
 
 Patch phases as you go (`--phase niche|harvest|filter|pattern|verify|keepers`, `--phase-done deliver`, `--blocker`, `--fail-fast-reason`, `--partial-csv`, `--final-csv`). Harvest/filter/email scripts also patch when `OUTREACH_PROGRESS_DIR` is set.
 
@@ -199,7 +199,7 @@ Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverabl
 - Spot-check ≥5 (employment freshness + location + niche fit) before delivery.
 - Sort: US first; niche-primary → partners → university/talent → sales/SE-CS → other.
 - Working file: `{Company Name}.partial.csv` during research; deliver `{Company Name}.csv` only; delete partial on delivery.
-- Progress run dir via `progress.py` (parent init/patch; watch in a side terminal or orchestrator TUI).
+- Progress run dir via `progress.py` (parent init/patch; watch in a side terminal, or campaign orchestrator inline/external TUI — never inside agent chat).
 - `track.py` once per run, parent agent only (telemetry; not shown in progress UI).
 
 ## Scripts (deterministic)
