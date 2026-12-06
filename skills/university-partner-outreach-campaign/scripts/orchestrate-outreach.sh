@@ -412,9 +412,6 @@ EOF
     return $?
   fi
 
-  # Linux: use the desktop default terminal (no per-app cascade).
-  # xdg-terminal-exec is the FreeDesktop launcher; x-terminal-emulator is
-  # Debian/Ubuntu's alternatives symlink to the user's preferred terminal.
   if command -v xdg-terminal-exec >/dev/null 2>&1; then
     xdg-terminal-exec bash -lc "$cmd" >/dev/null 2>&1 &
     return 0

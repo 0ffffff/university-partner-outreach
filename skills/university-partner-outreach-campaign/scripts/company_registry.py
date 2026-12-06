@@ -22,7 +22,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from entity_store import (  # noqa: E402
+from entity_store import (
     load_entities,
     normalize_org_entity_id,
     org_entity_id_from_text,

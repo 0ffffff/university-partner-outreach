@@ -84,7 +84,7 @@ def normalize_org_entity_id(raw: str) -> str:
     """Normalize a forced org id to ``org:{slug}`` form."""
     s = raw.strip().lower()
     if s.startswith("org:"):
-        s = s[4:]
+        s = s.removeprefix("org:")
     s = re.sub(r"[^a-z0-9._-]+", "-", s).strip("-._")
     if not s:
         raise ValueError("org entity_id requires a non-empty slug")
