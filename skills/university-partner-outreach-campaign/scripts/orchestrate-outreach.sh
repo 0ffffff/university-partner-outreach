@@ -412,26 +412,15 @@ EOF
     return $?
   fi
 
-  # Linux best-effort (no Windows path — keep overhead low).
-  local title="outreach progress"
+  # Linux: use the desktop default terminal (no per-app cascade).
+  # xdg-terminal-exec is the FreeDesktop launcher; x-terminal-emulator is
+  # Debian/Ubuntu's alternatives symlink to the user's preferred terminal.
+  if command -v xdg-terminal-exec >/dev/null 2>&1; then
+    xdg-terminal-exec bash -lc "$cmd" >/dev/null 2>&1 &
+    return 0
+  fi
   if command -v x-terminal-emulator >/dev/null 2>&1; then
-    x-terminal-emulator -T "$title" -e bash -lc "$cmd" >/dev/null 2>&1 &
-    return 0
-  fi
-  if command -v gnome-terminal >/dev/null 2>&1; then
-    gnome-terminal --title "$title" -- bash -lc "$cmd" >/dev/null 2>&1 &
-    return 0
-  fi
-  if command -v kitty >/dev/null 2>&1; then
-    kitty --title "$title" bash -lc "$cmd" >/dev/null 2>&1 &
-    return 0
-  fi
-  if command -v konsole >/dev/null 2>&1; then
-    konsole -e bash -lc "$cmd" >/dev/null 2>&1 &
-    return 0
-  fi
-  if command -v xterm >/dev/null 2>&1; then
-    xterm -T "$title" -e bash -lc "$cmd" >/dev/null 2>&1 &
+    x-terminal-emulator -e bash -lc "$cmd" >/dev/null 2>&1 &
     return 0
   fi
   return 1
