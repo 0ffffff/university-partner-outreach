@@ -37,6 +37,7 @@ COMPANY_STATUSES = frozenset(
         "fail-fast",
         "agent-failed",
         "missing-csv",
+        "invalid-csv",
         "dry-run",
         "waiting-org",
     }
@@ -49,6 +50,7 @@ TERMINAL_COMPANY = frozenset(
         "fail-fast",
         "agent-failed",
         "missing-csv",
+        "invalid-csv",
         "dry-run",
     }
 )
@@ -453,6 +455,9 @@ def patch_company(
         ("final_csv", final_csv),
     ):
         if val is not None:
+            # Watchers run from other folders, so a relative path would not resolve
+            if key.endswith("_csv") and val:
+                val = str(Path(val).expanduser().absolute())
             company[key] = val
     for key, val in (
         ("harvest_raw", harvest_raw),
@@ -547,7 +552,7 @@ def enrich_for_display(run_dir: Path) -> dict[str, Any] | None:
             company = {**company, "rows": rows}
             entry = {**_company_summary(company)}
         companies_out.append({**entry, "detail": company})
-    return {**status, "companies": companies_out}
+    return {**status, "run_dir": str(run_dir), "companies": companies_out}
 
 
 def is_run_terminal(status: dict[str, Any]) -> bool:
@@ -635,8 +640,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
         init_campaign(
             run_dir,
             run_id="demo-mid-run",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
             jobs=3,
             companies=[
@@ -730,8 +735,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
             run_id="demo-single",
             company="Stripe",
             slug="stripe",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
         )
         patch_company(
@@ -762,7 +767,7 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
             run_id="demo-fail-fast",
             company="Acme Labs",
             slug="acme_labs",
-            org="Stanford SWE Club",
+            org="Bits & Bytes SWE Club",
             target_rows=100,
         )
         patch_company(
@@ -806,8 +811,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
         init_campaign(
             run_dir,
             run_id="demo-complete",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
             jobs=3,
             companies=[(n, s) for n, s, _, _ in names],

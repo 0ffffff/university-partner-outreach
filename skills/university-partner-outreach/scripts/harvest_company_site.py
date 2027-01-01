@@ -23,6 +23,7 @@ from typing import Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from email_lib import normalize_domain  # noqa: E402
+from name_lib import find_name_title_pairs, parse_person_name, trailing_name  # noqa: E402
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -48,10 +49,6 @@ DEFAULT_PATHS = (
     "/blog",
 )
 
-# "Jane Doe, Director of X" / "Jane Doe — VP, Partnerships"
-NAME_TITLE_RE = re.compile(
-    r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z'\-]+){1,3})\b\s*[,–—\-|:]\s*([A-Z][^.\n|]{2,100})"
-)
 # Leadership cards often end with "Learn more" between people
 TITLE_START = (
     r"(?:Chief|President|Vice\s+President|Executive\s+Vice\s+President|"
@@ -161,11 +158,12 @@ def extract_text(html: str) -> tuple[str, str]:
 def _person_row(
     name: str, title: str, source_url: str, company: str, domain: str
 ) -> dict | None:
-    name = re.sub(r"\s+", " ", name).strip()
+    person = parse_person_name(name)
+    if not person:
+        return None
+    first, last, name = person
     title = re.sub(r"\s+", " ", title).strip(" ,;|-")
     title = re.sub(r"\s+Learn more.*$", "", title, flags=re.I).strip()
-    if len(name.split()) < 2 or len(name.split()) > 4:
-        return None
     if not TITLE_HINTS.search(title):
         return None
     if len(title) < 3 or len(title) > 120:
@@ -180,10 +178,9 @@ def _person_row(
             return None
     if title.lower() in {"cookie policy", "privacy policy", "terms of service"}:
         return None
-    parts = name.split()
     return {
-        "first_name": parts[0],
-        "last_name": parts[-1],
+        "first_name": first,
+        "last_name": last,
         "name": name,
         "title": title,
         "company": company,
@@ -210,15 +207,12 @@ def parse_people_from_text(text: str, source_url: str, company: str, domain: str
         people.append(row)
 
     def name_from_prefix(prefix: str) -> str | None:
-        words = [w for w in prefix.strip(" .|-").split() if re.match(r"^[A-Z][a-zA-Z'\-]+$", w)]
+        words = prefix.strip(" .|-,:–—").split()
         # Drop trailing title-ish tokens that snuck into the name side
         while words and TITLE_WORD.match(words[-1]):
             words.pop()
-        # Keep last 2–3 person-name tokens
-        words = [w for w in words if not TITLE_WORD.match(w)]
-        if len(words) < 2:
-            return None
-        return " ".join(words[-3:])
+        person = trailing_name(" ".join(words))
+        return person[2] if person else None
 
     chunks = re.split(r"\s+(?:Learn|Read)\s+more\s+", flat, flags=re.I)
     title_finder = re.compile(rf"\b({TITLE_START})\b(.*)$", re.I)
@@ -248,8 +242,8 @@ def parse_people_from_text(text: str, source_url: str, company: str, domain: str
         if chosen:
             add(chosen, title)
 
-    for m in NAME_TITLE_RE.finditer(flat):
-        add(m.group(1), m.group(2))
+    for (_, _, name), title in find_name_title_pairs(flat):
+        add(name, title)
     return people
 
 

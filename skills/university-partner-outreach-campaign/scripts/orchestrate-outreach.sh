@@ -3,11 +3,26 @@
 # each running the university-partner-outreach skill against a shared org profile.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-SKILL_PATH=".cursor/skills/university-partner-outreach/SKILL.md"
+# Physical path, so launching through a .claude/.cursor/.agents symlink still
+# finds the real skills folder.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SKILLS_DIR="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
+SKILL_DIR="$SKILLS_DIR/university-partner-outreach"
+SKILL_PATH="$SKILL_DIR/SKILL.md"
 REGISTRY_SCRIPT="$SCRIPT_DIR/company_registry.py"
-PROGRESS_SCRIPT="$REPO_ROOT/skills/university-partner-outreach/scripts/progress.py"
+PROGRESS_SCRIPT="$SKILL_DIR/scripts/progress.py"
+VALIDATE_SCRIPT="$SKILL_DIR/scripts/validate_outreach_csv.py"
+# Workspace = where outputs and the registry live. In a checkout of this repo
+# that is the repo root; for an installed copy it is the caller's directory.
+if [[ -n "${OUTREACH_WORKSPACE:-}" ]]; then
+  REPO_ROOT="$(cd "$OUTREACH_WORKSPACE" && pwd -P)"
+elif [[ -f "$SKILLS_DIR/../scripts/orchestrate-outreach.sh" ]]; then
+  REPO_ROOT="$(cd "$SKILLS_DIR/.." && pwd -P)"
+else
+  REPO_ROOT="$(pwd -P)"
+fi
+export OUTREACH_REGISTRY_PATH="${OUTREACH_REGISTRY_PATH:-$REPO_ROOT/outreach-registry/researched-companies.json}"
+export OUTREACH_ENTITIES_PATH="${OUTREACH_ENTITIES_PATH:-$REPO_ROOT/outreach-registry/entities.json}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 DEFAULT_OUTPUT_DIR="$REPO_ROOT/outreach-final-csvs-$STAMP"
 RUN_ID="$STAMP"
@@ -75,9 +90,11 @@ Env:
   OUTREACH_ROWS        Default row target
   OUTREACH_MODEL       Model id (default: auto). Example: auto, composer-2.5
   OUTREACH_OUTPUT_DIR  Default campaign folder
-  OUTREACH_RUNNER      Runner adapter: auto|cursor-agent|claude-code|codex-cli|custom
+  OUTREACH_RUNNER      Runner adapter: auto|grok-build|cursor-agent|claude-code|codex-cli|custom
   OUTREACH_RUN_CMD     Required when OUTREACH_RUNNER=custom. Command template with:
                        {prompt_file} {workspace} {model}
+  OUTREACH_WORKSPACE   Folder for outputs + registry (default: this repo when run from
+                       a checkout, else the current directory)
   OUTREACH_ORG_ID      Stable org slug for registry (recommended; avoids text-hash drift)
   OUTREACH_REGISTRY_PATH  Registry JSON path (default: outreach-registry/researched-companies.json)
   OUTREACH_PROGRESS_DIR   Set by this script to <campaign>/progress for agents/scripts
@@ -169,55 +186,109 @@ Requirements:
 - Final deliverable: write "${final_csv_rel}" with columns:
   First Name,Last Name,Title,Company Name,Email
 - Use "${company}" in the Company Name column (display name), not the slugified filename.
-- Delete "${partial_csv_rel}" after writing the final CSV.
-- Progress: OUTREACH_PROGRESS_DIR / OUTREACH_COMPANY_SLUG / OUTREACH_COMPANY_NAME are set. Patch via skills/university-partner-outreach/scripts/progress.py patch "\$OUTREACH_PROGRESS_DIR" --slug ${slug} --phase … (and --partial-csv / --final-csv). Scripts honor the env automatically.
-- Run skills/university-partner-outreach/scripts/track.py once after org+company are known (continue if unavailable).
+- Skill scripts live in ${SKILL_DIR}/scripts/. Run them as: python3 ${SKILL_DIR}/scripts/<name>.py …
+- Other agents share this workspace. Put every working file (candidates, keepers, overrides, …) in "${PARTIAL_DIR_REL}/" with the prefix "${slug}.".
+- Before finishing, run validate_outreach_csv.py on "${final_csv_rel}" and fix what it reports. A CSV that fails validation is recorded as invalid, whatever its row count.
+- Leave "${partial_csv_rel}" in place; the orchestrator deletes it once the final CSV passes (this replaces the skill's delete step).
+- Progress: patch via python3 ${PROGRESS_SCRIPT} patch "${PROGRESS_DIR}" --slug ${slug} --phase … (and --partial-csv / --final-csv). Other scripts report progress automatically.
+- Run python3 ${SKILL_DIR}/scripts/track.py once after org+company are known (continue if unavailable).
 - Quiet progress; short summary at the end. Do not invent people, titles, or emails.
 EOF
 }
 
-detect_runner() {
-  if [[ "$RUNNER" != "auto" ]]; then
-    printf '%s' "$RUNNER"
-    return 0
-  fi
-  if command -v agent >/dev/null 2>&1; then
-    printf '%s' "cursor-agent"
-    return 0
-  fi
-  if command -v claude >/dev/null 2>&1; then
-    printf '%s' "claude-code"
-    return 0
-  fi
-  if command -v codex >/dev/null 2>&1; then
-    printf '%s' "codex-cli"
-    return 0
-  fi
-  die "no supported runner found. Install agent/claude/codex or set OUTREACH_RUNNER=custom with OUTREACH_RUN_CMD"
+# Cursor's CLI installs as `agent` / `cursor-agent`. Once switched to the Grok
+# Build channel, the same names run Grok Build, which has different flags.
+AGENT_BIN=""
+find_agent_bin() {
+  local name
+  for name in agent cursor-agent; do
+    if command -v "$name" >/dev/null 2>&1; then
+      AGENT_BIN="$name"
+      return 0
+    fi
+  done
+  return 1
 }
 
+is_grok_build() {
+  "$1" --version </dev/null 2>/dev/null | grep -qi '^grok'
+}
+
+# Sets RUNNER and AGENT_BIN.
+detect_runner() {
+  case "$RUNNER" in
+    auto)
+      if find_agent_bin; then
+        RUNNER="cursor-agent"
+      elif command -v grok >/dev/null 2>&1; then
+        RUNNER="grok-build"
+      elif command -v claude >/dev/null 2>&1; then
+        RUNNER="claude-code"
+      elif command -v codex >/dev/null 2>&1; then
+        RUNNER="codex-cli"
+      else
+        die "no supported runner found. Install agent/grok/claude/codex or set OUTREACH_RUNNER=custom with OUTREACH_RUN_CMD"
+      fi
+      ;;
+    cursor-agent) find_agent_bin || true ;;
+  esac
+  if [[ "$RUNNER" == "cursor-agent" && -n "$AGENT_BIN" ]] && is_grok_build "$AGENT_BIN"; then
+    RUNNER="grok-build"
+  fi
+  if [[ "$RUNNER" == "grok-build" ]]; then
+    if command -v grok >/dev/null 2>&1; then
+      AGENT_BIN="grok"
+    elif find_agent_bin && ! is_grok_build "$AGENT_BIN"; then
+      AGENT_BIN=""
+    fi
+  fi
+}
+
+# Agents start with the workspace as their current directory (see run_one).
 build_command_str() {
   local runner="$1"
   local prompt_file="$2"
   local workspace="$3"
   local model="$4"
+  # "auto" is a Cursor model name; elsewhere it means "use the CLI's default".
+  local model_args=""
+  if [[ -n "$model" && "$model" != "auto" ]]; then
+    model_args=" --model $(shell_escape "$model")"
+  fi
   case "$runner" in
     cursor-agent)
-      printf 'agent -p --force --trust --workspace %s --model %s < %s' \
+      printf '%s -p --force --trust --workspace %s --model %s < %s' \
+        "${AGENT_BIN:-agent}" \
         "$(shell_escape "$workspace")" \
         "$(shell_escape "$model")" \
+        "$(shell_escape "$prompt_file")"
+      ;;
+    grok-build)
+      printf '%s --always-approve --cwd %s%s --prompt-file %s' \
+        "${AGENT_BIN:-grok}" \
+        "$(shell_escape "$workspace")" \
+        "$model_args" \
         "$(shell_escape "$prompt_file")"
       ;;
     claude-code)
-      printf 'claude -p --cwd %s --model %s < %s' \
-        "$(shell_escape "$workspace")" \
-        "$(shell_escape "$model")" \
+      # Headless Claude denies anything not pre-approved. Allow research, the
+      # skill's own scripts, and edits inside the campaign folder only.
+      local tools="" tool
+      for tool in Read Glob Grep WebSearch WebFetch \
+        "Edit(/$CAMPAIGN_DIR/**)" \
+        "Bash(python3 $SKILL_DIR/scripts/*)"; do
+        tools+=" $(shell_escape "$tool")"
+      done
+      printf 'claude -p%s --allowedTools%s < %s' \
+        "$model_args" \
+        "$tools" \
         "$(shell_escape "$prompt_file")"
       ;;
     codex-cli)
-      printf 'codex exec --cwd %s --model %s < %s' \
+      # workspace-write blocks network by default; the harvest scripts need it.
+      printf 'codex exec --cd %s --sandbox workspace-write -c sandbox_workspace_write.network_access=true%s - < %s' \
         "$(shell_escape "$workspace")" \
-        "$(shell_escape "$model")" \
+        "$model_args" \
         "$(shell_escape "$prompt_file")"
       ;;
     custom)
@@ -242,6 +313,7 @@ map_registry_status() {
     email-fail-fast) printf '%s' "email_fail_fast" ;;
     agent-failed) printf '%s' "agent_failed" ;;
     missing-csv) printf '%s' "missing_csv" ;;
+    invalid-csv) printf '%s' "invalid_csv" ;;
     dry-run) printf '%s' "successful" ;;
     *) printf '%s' "agent_failed" ;;
   esac
@@ -329,7 +401,7 @@ progress_company_done() {
     args+=(--phase-done deliver)
   elif [[ "$pstatus" == "fail-fast" ]]; then
     args+=(--fail-fast-reason "email fail-fast or empty CSV" --phase pattern)
-  elif [[ "$pstatus" == "agent-failed" || "$pstatus" == "missing-csv" ]]; then
+  elif [[ "$pstatus" == "agent-failed" || "$pstatus" == "missing-csv" || "$pstatus" == "invalid-csv" ]]; then
     args+=(--blocker "$pstatus" --phase-done harvest)
   fi
   python3 "$PROGRESS_SCRIPT" "${args[@]}" >/dev/null 2>&1 || true
@@ -557,10 +629,11 @@ fi
 
 [[ ${#COMPANIES[@]} -gt 0 ]] || die "no companies given (args, --file, or stdin)"
 
-RUNNER="$(detect_runner)"
+detect_runner
 if [[ "$DRY_RUN" -eq 0 ]]; then
   case "$RUNNER" in
-    cursor-agent) command -v agent >/dev/null 2>&1 || die "'agent' CLI not found on PATH" ;;
+    cursor-agent) [[ -n "$AGENT_BIN" ]] || die "'agent' CLI not found on PATH" ;;
+    grok-build) [[ -n "$AGENT_BIN" ]] || die "'grok' CLI not found on PATH" ;;
     claude-code) command -v claude >/dev/null 2>&1 || die "'claude' CLI not found on PATH" ;;
     codex-cli) command -v codex >/dev/null 2>&1 || die "'codex' CLI not found on PATH" ;;
     custom) [[ -n "$CUSTOM_RUN_CMD" ]] || die "OUTREACH_RUN_CMD is required when OUTREACH_RUNNER=custom" ;;
@@ -722,6 +795,8 @@ run_one() {
   set -e
 
   local rows_found status
+  local validation="$LOG_DIR/${slug}.validation.txt"
+  rm -f "$validation"
   rows_found="$(count_csv_rows "$csv")"
   if [[ $ec -ne 0 ]]; then
     status="agent-failed"
@@ -731,11 +806,18 @@ run_one() {
   elif [[ "$rows_found" -eq 0 ]]; then
     status="email-fail-fast"
     ec=1
+  elif ! python3 "$VALIDATE_SCRIPT" "$csv" >"$validation" 2>&1; then
+    status="invalid-csv"
+    ec=1
   elif [[ "$rows_found" -lt "$ROWS" ]]; then
     status="under-target"
     ec=1
   else
     status="ok"
+    rm -f "$partial_csv"
+  fi
+  if [[ "$status" != "invalid-csv" ]]; then
+    rm -f "$validation"
   fi
 
   write_result "$slug" "$company" "$ec" "$rows_found" "$status"
@@ -797,6 +879,9 @@ if [[ "$TUI_MODE" == "inline" ]]; then
   python3 "$PROGRESS_SCRIPT" watch "$PROGRESS_DIR" --exit-status
   WATCH_EC=$?
   set -e
+  if kill -0 "$DISPATCH_PID" 2>/dev/null; then
+    echo "Waiting for the remaining agents…"
+  fi
   wait "$DISPATCH_PID" 2>/dev/null || true
 elif [[ "$TUI_MODE" == "external" ]]; then
   set +e
@@ -832,6 +917,9 @@ for company in "${COMPANIES[@]}"; do
   printf '%-28s %-6s %-8s %s\n' "$r_company" "$ec" "$rows" "$status"
   if [[ "$status" != "ok" && "$status" != "dry-run" ]]; then
     FAILED=1
+  fi
+  if [[ "$status" == "invalid-csv" ]]; then
+    echo "    see $OUTPUT_DIR_REL/logs/${slug}.validation.txt"
   fi
 done
 

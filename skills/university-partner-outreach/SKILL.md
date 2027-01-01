@@ -64,9 +64,9 @@ Progress:
 - [ ] 5. Subsidiary / parent domain check; lock email pattern from evidence (references/email-accuracy.md); patch --phase pattern
 - [ ] 5a. email_mx.py + email_verify.py spotcheck (escalate if diverge/inconclusive)
 - [ ] 5b. Email fail-fast — no pattern lock AND zero verified corporate emails → stop; headers-only; progress --fail-fast-reason
-- [ ] 6. apply_emails.py → append email-complete keepers to partial.csv (scripts patch OUTREACH_PROGRESS_DIR)
+- [ ] 6. apply_emails.py → merge email-complete keepers into partial.csv (scripts patch OUTREACH_PROGRESS_DIR)
 - [ ] 7. Undershoot → one more scripted harvest pass (adjacent packs / SERP); then Phase B non-US (skip if 5b)
-- [ ] 8. Spot-check ≥5 employment; write final CSV; delete partial; progress --phase-done deliver / --status ok; short summary
+- [ ] 8. Spot-check ≥5 employment; write final CSV; validate_outreach_csv.py must print OK; delete partial; progress --phase-done deliver / --status ok; short summary
 ```
 
 ### 1. Org profile + row count
@@ -138,6 +138,8 @@ python3 <skill-dir>/scripts/filter_candidates.py --in candidates.jsonl --title-p
 python3 <skill-dir>/scripts/harvest_serp_batch.py --company "{Company}" --domain "{domain}" --max-queries 30 -o serp.jsonl
 ```
 
+`--usa-only` drops people whose location or title is clearly non-US. Rows with no location signal are kept and counted as `geo_unknown`; confirm those yourself.
+
 Author **title packs once** from the niche plan. Run harvest → filter → **batch keep/drop** (20–50 rows per judgment pass). Do not free-form browse LinkedIn until 100. Undershoot with another scripted pass (adjacent packs / SERP cap), not open-ended search.
 
 Optional people-API keys (`OUTREACH_PEOPLE_API_*`) are documented in script `--help` / README — never required.
@@ -160,6 +162,8 @@ python3 <skill-dir>/scripts/email_passive.py --csv keepers.csv --domain "{mail_d
 python3 <skill-dir>/scripts/apply_emails.py --in keepers.csv --domain "{mail_domain}" --pattern "{locked}" -o partial.csv
 ```
 
+`apply_emails.py` merges into `-o`: earlier rows stay, and a person in both files takes the new row. To redo a list after changing the pattern, pass every keeper again or use `--replace`.
+
 - **converge** → bulk-generate via `apply_emails.py`; **forbid** per-person quoted-email web searches for the rest of the list.
 - **diverge / inconclusive** → escalate SMTP sample, try alternate permutations on a few known employees, or ship verified-only; do not invent folklore patterns.
 - **catch_all** (common at large cos) → SMTP cannot corroborate; skip escalate; use research lock + passive weak signals only. Do not burn probes or agent loops on RCPT.
@@ -179,7 +183,7 @@ If **both** (1) pattern cannot lock with evidence and (2) zero verified corporat
 
 ### 8. Deliver
 
-Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverable `{Company Name}.csv` and **delete the partial** — the user only gets the final file. Every row must have Email populated. Summarize briefly:
+Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverable `{Company Name}.csv`, run `python3 <skill-dir>/scripts/validate_outreach_csv.py "{Company Name}.csv"` until it prints OK, and **delete the partial** — the user only gets the final file. Every row must have Email populated. Summarize briefly:
 
 - Org niche + role plan
 - N vs target; US vs non-US
@@ -213,7 +217,8 @@ Sort and spot-check from `{Company Name}.partial.csv`, then write the deliverabl
 | `email_mx.py` | MX + catch-all |
 | `email_verify.py` | SMTP spotcheck / escalate |
 | `email_passive.py` | Gravatar / GitHub weak signals |
-| `apply_emails.py` | Apply locked pattern → CSV rows |
+| `apply_emails.py` | Apply locked pattern → merge into CSV |
+| `validate_outreach_csv.py` | Required columns, blank cells, email shape, duplicates |
 | `progress.py` / `progress_lib.py` | Run-state init/patch/watch (TUI observer) |
 | `track.py` | Telemetry once (not part of progress UI) |
 

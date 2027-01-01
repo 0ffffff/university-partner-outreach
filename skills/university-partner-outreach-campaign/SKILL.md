@@ -82,9 +82,9 @@ python3 <skill-dir>/scripts/company_registry.py filter \
   Company1 Company2 Company3
 ```
 
-Stdout = companies **not** yet in registry for this org. Past runs with any status (`successful`, `under_target`, `email_fail_fast`, etc.) are skipped by default.
+Stdout = companies **not** yet in registry for this org. Finished runs (`successful`, `under_target`, `email_fail_fast`) are skipped. Runs that broke (`agent_failed`, `missing_csv`, `invalid_csv`) are offered again.
 
-To retry previously unsuccessful companies, pass `--retry-unsuccessful` to `filter` (only skips `successful` runs).
+To also retry `under_target` and `email_fail_fast` companies, pass `--retry-unsuccessful` (only skips `successful` runs).
 
 If past runs used a text-hash key and the old profile wording is gone, migrate explicitly:
 
@@ -104,7 +104,7 @@ CSV filenames stay slugified from the **display name**; entity IDs are for dedup
 
 ### 6. Run orchestrator
 
-From the workspace root:
+From the workspace root. In a checkout of this repo, output goes to the repo root; for an installed copy it goes to the current directory (override with `OUTREACH_WORKSPACE`).
 
 ```bash
 bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
@@ -125,7 +125,7 @@ Or pass companies as positional args. The orchestrator owns the campaign folder 
 | Agent session / non-TTY stdout (typical Claude Code, Codex, Cursor Agent, Grok Build) | Best-effort **external** Terminal/iTerm (or Linux terminal emulator) window running `progress.py watch <campaign>/progress --exit-status` |
 | `--no-tui`, `OUTREACH_NO_TUI=1`, `--dry-run`, or `OUTREACH_EXTERNAL_TUI=never` on non-TTY | No TUI; plain `[start]`/`[done]` logs (and a copy-pasteable watch command if external open was desired but failed) |
 
-`OUTREACH_EXTERNAL_TUI=auto|always|never` (default `auto`) controls external open. Do **not** render the Rich/ANSI TUI inside the agent chat transcript.
+`OUTREACH_EXTERNAL_TUI=auto|always|never` (default `auto`) controls external open. Do **not** render the ANSI TUI inside the agent chat transcript.
 
 **Anti-patterns for agents:**
 
@@ -152,9 +152,10 @@ Set automatically by the orchestrator after each company run:
 
 | Tag | Meaning |
 |-----|---------|
-| `successful` | CSV exists, rows ≥ target |
-| `under_target` | CSV exists but rows < target |
-| `email_fail_fast` | CSV missing or headers-only (no data rows) |
+| `successful` | CSV passes validation, rows ≥ target |
+| `under_target` | CSV passes validation but rows < target |
+| `invalid_csv` | CSV has rows but fails `validate_outreach_csv.py`; details in `logs/{slug}.validation.txt` |
+| `email_fail_fast` | CSV is headers-only (no data rows) |
 | `agent_failed` | Configured runner process non-zero exit |
 | `missing_csv` | Agent succeeded but no CSV written |
 
@@ -171,7 +172,7 @@ python3 <skill-dir>/scripts/company_registry.py list --status under_target
 1. **Do not research companies yourself** when orchestrating — delegate via the script.
 2. **Externalize company lists** to a temp file (`/tmp/campaign-companies.txt`) rather than pasting long lists into chat.
 3. **One orchestrator invocation** per campaign run; do not launch per-company agents manually unless debugging.
-4. **Quiet progress** — let the orchestrator own the progress TUI (in-process on a TTY, external Terminal when launched from an agent/non-TTY). Do not pass `--no-tui` unless the user asks; do not dump Rich/ANSI into chat. Short chat status when the script starts and finishes (mention where the TUI opened + `progress/` path); no per-company narration unless the user asks.
+4. **Quiet progress** — let the orchestrator own the progress TUI (in-process on a TTY, external Terminal when launched from an agent/non-TTY). Do not pass `--no-tui` unless the user asks; do not dump ANSI into chat. Short chat status when the script starts and finishes (mention where the TUI opened + `progress/` path); no per-company narration unless the user asks.
 
 ## Relationship to per-company skill
 

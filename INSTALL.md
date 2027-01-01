@@ -70,8 +70,8 @@ After copying, start a new agent session (or restart the tool) if the skills do 
 
 The campaign orchestrator is CLI-agnostic and supports multiple runners:
 
-- `OUTREACH_RUNNER=auto` (default): tries `agent`, then `claude`, then `codex`
-- Explicit runner: `cursor-agent`, `claude-code`, `codex-cli`
+- `OUTREACH_RUNNER=auto` (default): tries `agent` / `cursor-agent`, then `grok`, `claude`, `codex`
+- Explicit runner: `grok-build`, `cursor-agent`, `claude-code`, `codex-cli`
 - Custom runner: `OUTREACH_RUNNER=custom` plus `OUTREACH_RUN_CMD`
 
 `OUTREACH_RUN_CMD` must include these placeholders:

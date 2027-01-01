@@ -7,9 +7,13 @@ venv/
 # Generated outreach lists often contain personal data — keep them out by default
 *.csv
 *.partial.csv
+*.jsonl
+*.queries.json
 !examples/sample-outreach-schema.csv
 outreach-registry/
-outreach-runs/          # legacy progress roots
-outreach-final-csvs-*/  # campaign folders (csvs + progress/ + logs/ + partials/)
-logs/outreach/          # legacy shared log dir
+# Campaign folders (csvs + progress/ + logs/ + partials/)
+outreach-final-csvs-*/
+# Legacy progress roots and shared log dir
+outreach-runs/
+logs/outreach/
 .bakeoff-tokens/

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from entity_store import (  # noqa: E402
     entities_path,
+    file_lock,
     load_entities,
     resolve_company,
     resolve_org,
@@ -61,7 +62,11 @@ def main() -> int:
     plst.add_argument("--kind", choices=("companies", "orgs", "all"), default="all")
 
     args = p.parse_args()
+    with file_lock(entities_path()):
+        return run(args)
 
+
+def run(args: argparse.Namespace) -> int:
     if args.command == "company":
         ent = resolve_company(args.name, args.domain, create=not args.no_create)
         if not ent:
