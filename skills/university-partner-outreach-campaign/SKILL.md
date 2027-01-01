@@ -82,9 +82,9 @@ python3 <skill-dir>/scripts/company_registry.py filter \
   Company1 Company2 Company3
 ```
 
-Stdout = companies **not** yet in registry for this org. Past runs with any status (`successful`, `under_target`, `email_fail_fast`, etc.) are skipped by default.
+Stdout = companies **not** yet in registry for this org. Finished runs (`successful`, `under_target`, `email_fail_fast`) are skipped. Runs that broke (`agent_failed`, `missing_csv`, `invalid_csv`) are offered again.
 
-To retry previously unsuccessful companies, pass `--retry-unsuccessful` to `filter` (only skips `successful` runs).
+To also retry `under_target` and `email_fail_fast` companies, pass `--retry-unsuccessful` (only skips `successful` runs).
 
 If past runs used a text-hash key and the old profile wording is gone, migrate explicitly:
 
@@ -104,7 +104,7 @@ CSV filenames stay slugified from the **display name**; entity IDs are for dedup
 
 ### 6. Run orchestrator
 
-From the workspace root:
+From the workspace root. In a checkout of this repo, output goes to the repo root; for an installed copy it goes to the current directory (override with `OUTREACH_WORKSPACE`).
 
 ```bash
 bash skills/university-partner-outreach-campaign/scripts/orchestrate-outreach.sh \
@@ -152,9 +152,10 @@ Set automatically by the orchestrator after each company run:
 
 | Tag | Meaning |
 |-----|---------|
-| `successful` | CSV exists, rows ≥ target |
-| `under_target` | CSV exists but rows < target |
-| `email_fail_fast` | CSV missing or headers-only (no data rows) |
+| `successful` | CSV passes validation, rows ≥ target |
+| `under_target` | CSV passes validation but rows < target |
+| `invalid_csv` | CSV has rows but fails `validate_outreach_csv.py`; details in `logs/{slug}.validation.txt` |
+| `email_fail_fast` | CSV is headers-only (no data rows) |
 | `agent_failed` | Configured runner process non-zero exit |
 | `missing_csv` | Agent succeeded but no CSV written |
 

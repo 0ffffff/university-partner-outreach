@@ -66,6 +66,7 @@ STATUS_GLYPH = {
     "fail-fast": "✕",
     "agent-failed": "✕",
     "missing-csv": "✕",
+    "invalid-csv": "✕",
     "dry-run": "◇",
     "waiting-org": "…",
 }
@@ -80,6 +81,7 @@ STATUS_SORT_ORDER = {
     "under-target": 5,
     "fail-fast": 6,
     "missing-csv": 7,
+    "invalid-csv": 7,
     "agent-failed": 8,
 }
 
@@ -199,7 +201,7 @@ def render_plain(view: dict) -> str:
         fail = sum(
             1
             for c in companies
-            if c.get("status") in {"fail-fast", "agent-failed", "missing-csv"}
+            if c.get("status") in {"fail-fast", "agent-failed", "missing-csv", "invalid-csv"}
         )
         lines.append("")
         lines.append(
@@ -265,6 +267,7 @@ def render_rich(view: dict, rich: dict):
                 "fail-fast": "red",
                 "agent-failed": "red",
                 "missing-csv": "red",
+                "invalid-csv": "red",
                 "queued": "dim",
             }.get(st, "")
             table.add_row(
@@ -315,7 +318,7 @@ def render_rich(view: dict, rich: dict):
         fail = sum(
             1
             for c in companies
-            if c.get("status") in {"fail-fast", "agent-failed", "missing-csv"}
+            if c.get("status") in {"fail-fast", "agent-failed", "missing-csv", "invalid-csv"}
         )
         rows_sum = sum(int(c.get("rows") or 0) for c in companies)
         parts.append(
@@ -431,7 +434,7 @@ def cmd_patch(args: argparse.Namespace) -> int:
 
 def _failure_exit(view: dict) -> bool:
     for c in view.get("companies") or []:
-        if c.get("status") in {"fail-fast", "agent-failed", "missing-csv", "under-target"}:
+        if c.get("status") in {"fail-fast", "agent-failed", "missing-csv", "invalid-csv", "under-target"}:
             return True
     return False
 

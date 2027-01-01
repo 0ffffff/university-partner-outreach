@@ -24,21 +24,22 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from name_lib import find_name_title_pairs, parse_person_name  # noqa: E402
+
 USER_AGENT = "university-partner-outreach-serp/1.0"
 DEFAULT_MAX_QUERIES = 30
 
-# Snippet patterns: "Jane Doe — Director, Partnerships at Acme"
-PERSON_RE = re.compile(
-    r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z'\-]+){1,3})\b"
-    r"(?:\s*[-–,|:]\s*|\s+[-–]\s+|\s+at\s+|\s+\|\s+)"
-    r"([^\n.|]{3,100})"
-)
-
 TITLE_HINTS = re.compile(
     r"\b(CEO|CTO|VP|SVP|Director|Manager|Head|Partner|Principal|Recruiter|"
+    r"Recruiting|Recruitment|Alliances|Partnerships|Founder|"
     r"Advocate|Engineer|Lead|President|Chief)\b",
     re.I,
 )
+
+# LinkedIn snippets carry "Location: Austin, Texas · 500+ connections"
+LOCATION_RE = re.compile(r"\bLocation:\s*([^·|\n]{2,80})")
 
 
 def default_queries(company: str, domain: str) -> list[str]:
@@ -104,29 +105,41 @@ def serpapi_search(query: str, api_key: str) -> list[dict]:
 
 
 def parse_people(company: str, domain: str, result: dict, query: str) -> list[dict]:
-    blob = f"{result.get('title', '')} — {result.get('snippet', '')}"
+    headline = result.get("title") or ""
+    snippet = result.get("snippet") or ""
+    location = LOCATION_RE.search(snippet)
+    company_word = company.lower().split()[0] if company.split() else ""
+
+    # Result titles read "Jane Doe - Director, Partnerships - Acme | LinkedIn"
+    pairs = []
+    segments = re.split(r"\s+[-–—|]\s+", headline)
+    if len(segments) >= 2:
+        name = parse_person_name(segments[0].split(",")[0])
+        if name:
+            pairs.append((name, segments[1].strip()))
+    pairs += find_name_title_pairs(headline) + find_name_title_pairs(snippet)
+
     people = []
-    for m in PERSON_RE.finditer(blob):
-        name = re.sub(r"\s+", " ", m.group(1)).strip()
-        title = re.sub(r"\s+", " ", m.group(2)).strip(" ,;|-")
-        if len(name.split()) < 2:
+    seen: set[tuple[str, str]] = set()
+    for (first, last, name), title in pairs:
+        key = (first.lower(), last.lower())
+        if key in seen or not TITLE_HINTS.search(title):
             continue
-        if not TITLE_HINTS.search(title) and not TITLE_HINTS.search(blob):
+        # "Acme Names New …" is a headline about the company, not a person
+        if first.lower() == company_word:
             continue
-        # Avoid treating company name as person
-        if name.lower() == company.lower():
-            continue
-        parts = name.split()
+        seen.add(key)
         people.append(
             {
-                "first_name": parts[0],
-                "last_name": parts[-1],
+                "first_name": first,
+                "last_name": last,
                 "name": name,
                 "title": title[:120],
                 "company": company,
                 "domain": domain,
                 "source_url": result.get("link") or "",
-                "snippet": (result.get("snippet") or "")[:300],
+                "snippet": snippet[:300],
+                "location": location.group(1).strip() if location else "",
                 "query": query,
                 "source": "serp_snippet",
                 "date": "",

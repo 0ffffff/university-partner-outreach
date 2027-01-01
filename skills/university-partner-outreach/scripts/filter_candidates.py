@@ -21,6 +21,50 @@ USA_CUE = re.compile(
     r"Los Angeles|Bay Area|Washington,? DC|Remote \(US\)|US Remote)\b",
     re.I,
 )
+# Only trusted in a location field: as free text these are too ambiguous.
+NON_US_PLACE = re.compile(
+    NON_US_TITLE.pattern
+    + r"|\b(England|Scotland|Wales|Ireland|Dublin|London|Manchester|Berlin|Munich|Paris|"
+    r"Amsterdam|Netherlands|Spain|Madrid|Barcelona|Italy|Milan|Poland|Warsaw|Portugal|Lisbon|"
+    r"Sweden|Stockholm|Denmark|Copenhagen|Norway|Finland|Switzerland|Zurich|Austria|Belgium|"
+    r"Israel|Tel Aviv|Dubai|UAE|United Arab Emirates|Toronto|Vancouver|Montreal|Ontario|"
+    r"Bangalore|Bengaluru|Mumbai|Delhi|Hyderabad|Pune|Chennai|Tokyo|Seoul|Korea|Beijing|"
+    r"Shanghai|Hong Kong|Taiwan|Sydney|Melbourne|New Zealand|Philippines|Manila|Argentina|"
+    r"Colombia|Chile|South Africa|Nigeria|Kenya|Egypt|Turkey|Ukraine|Romania)\b",
+    re.I,
+)
+US_STATE = re.compile(
+    r"\b(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|"
+    r"Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|"
+    r"Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|"
+    r"New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|"
+    r"Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|"
+    r"Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)\b"
+)
+# Also country codes ("Berlin, DE"), so these do not settle a non-US place name.
+US_STATE_CODE = re.compile(
+    r",\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|"
+    r"O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b"
+)
+
+
+def geo_verdict(title: str, location: str, other: str) -> str:
+    """Return us | non_us | unknown. A stated location outranks the title."""
+    if location:
+        if USA_CUE.search(location) or US_STATE.search(location):
+            return "us"
+        place, code = NON_US_PLACE.search(location), US_STATE_CODE.search(location)
+        if place and code:  # Dublin, CA or Berlin, DE: needs a human/agent look
+            return "unknown"
+        if place or code:
+            return "non_us" if place else "us"
+    if NON_US_TITLE.search(title):
+        return "non_us"
+    if USA_CUE.search(f"{title} {other}"):
+        return "us"
+    return "unknown"
+
+
 BOARD_ONLY = re.compile(r"\b(Board|Advisor|Advisory|Investor|Observer)\b", re.I)
 
 SENIORITY = {
@@ -76,7 +120,7 @@ def main() -> int:
         default=[],
         help="Comma/pipe-separated title keywords (repeatable packs)",
     )
-    p.add_argument("--usa-only", action="store_true", help="Drop clear non-US title cues; prefer USA location when present")
+    p.add_argument("--usa-only", action="store_true", help="Drop people whose location or title is clearly non-US; rows with no location signal are kept and counted as geo_unknown")
     p.add_argument(
         "--require-usa-cue",
         action="store_true",
@@ -100,7 +144,7 @@ def main() -> int:
 
     out: list[dict] = []
     seen: set[tuple[str, str]] = set()
-    stats = {"in": len(rows), "kept": 0, "drop_title": 0, "drop_geo": 0, "drop_seniority": 0, "drop_board": 0, "drop_dup": 0}
+    stats = {"in": len(rows), "kept": 0, "drop_title": 0, "drop_geo": 0, "drop_seniority": 0, "drop_board": 0, "drop_dup": 0, "geo_unknown": 0}
 
     for row in rows:
         first = (row.get("first_name") or "").strip()
@@ -120,10 +164,8 @@ def main() -> int:
             continue
 
         title = (row.get("title") or "").strip()
-        blob = " ".join(
-            str(row.get(k) or "")
-            for k in ("title", "location", "snippet", "geo", "source_url")
-        )
+        location = " ".join(str(row.get(k) or "") for k in ("location", "geo")).strip()
+        geo = geo_verdict(title, location, str(row.get("snippet") or ""))
 
         if args.drop_board and BOARD_ONLY.search(title) and not re.search(
             r"\b(Manager|Director|VP|Head|Partner|Recruiter)\b", title, re.I
@@ -139,14 +181,17 @@ def main() -> int:
             stats["drop_seniority"] += 1
             continue
 
-        if args.usa_only and NON_US_TITLE.search(title):
+        # Phase A is US-based people, so an EMEA/APJ remit is out wherever they sit.
+        if args.usa_only and (geo == "non_us" or NON_US_TITLE.search(title)):
             stats["drop_geo"] += 1
             continue
-        if args.require_usa_cue and not USA_CUE.search(blob):
+        if args.require_usa_cue and geo != "us":
             stats["drop_geo"] += 1
             continue
 
         seen.add(key)
+        if geo == "unknown":
+            stats["geo_unknown"] += 1
         out.append(row)
 
     stats["kept"] = len(out)

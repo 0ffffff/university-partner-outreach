@@ -11,9 +11,10 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
 
 DEFAULT_ENTITIES = "outreach-registry/entities.json"
@@ -22,6 +23,20 @@ DEFAULT_ENTITIES = "outreach-registry/entities.json"
 def entities_path() -> Path:
     raw = os.environ.get("OUTREACH_ENTITIES_PATH", "").strip()
     return Path(raw) if raw else Path(DEFAULT_ENTITIES)
+
+
+@contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold an exclusive lock on ``<path>.lock`` (no-op where fcntl is missing)."""
+    try:
+        import fcntl
+    except ImportError:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".lock").open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def normalize_alias(text: str) -> str:

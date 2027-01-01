@@ -119,8 +119,9 @@ The script ends with `Saved to folder outreach-final-csvs-<timestamp>/`. Past ru
 
 Runner selection (platform agnostic):
 
-- Auto-detect: `agent` (Cursor), then `claude`, then `codex`
-- Override with `OUTREACH_RUNNER=cursor-agent|claude-code|codex-cli|custom`
+- Auto-detect: `agent` / `cursor-agent`, then `grok`, `claude`, `codex`. Cursor's CLI can be switched to Grok Build under the same `agent` name; the orchestrator detects that and prints the real runner.
+- Override with `OUTREACH_RUNNER=grok-build|cursor-agent|claude-code|codex-cli|custom`
+- `claude-code` runs with a limited allowlist: read and web tools, this skill's scripts, and edits inside the campaign folder. The Cursor and Grok runners auto-approve every tool.
 - For `custom`, provide `OUTREACH_RUN_CMD` with placeholders `{prompt_file}`, `{workspace}`, `{model}`
 
 Example custom runner template:
@@ -153,7 +154,9 @@ skills/university-partner-outreach/
     harvest_company_site.py
     harvest_serp_batch.py  # Capped SERP (OUTREACH_SERP_*)
     filter_candidates.py
+    name_lib.py            # Person-name parsing shared by the harvesters
     email_*.py / apply_emails.py
+    validate_outreach_csv.py
 skills/university-partner-outreach-campaign/
   SKILL.md                 # Campaign coordinator (discover, dedupe, orchestrate)
   scripts/
@@ -168,8 +171,9 @@ examples/
   sample-outreach-schema.csv
 scripts/
   orchestrate-outreach.sh  # Wrapper → campaign skill script
-  validate_outreach_csv.py # Repo-level CSV validator
+  validate_outreach_csv.py # Wrapper → per-company skill validator
   measure_pipeline_smoke.py
+tests/                     # python3 -m unittest discover tests
 ```
 
 Optional nicer TUI rendering: `pip install rich` (falls back to a stdlib alt-screen redraw if Rich is missing).
@@ -207,7 +211,7 @@ Env knobs: `OUTREACH_SMTP_ENABLED`, `OUTREACH_SERP_PROVIDER` / `OUTREACH_SERP_AP
 python3 scripts/validate_outreach_csv.py path/to/outreach.csv
 ```
 
-Checks required headers, non-empty fields, basic email shape, and duplicate name/email rows. It does **not** prove mailboxes exist.
+The orchestrator runs this on every company and records failures as `invalid_csv`. Checks required headers, non-empty fields, basic email shape, and duplicate name/email rows. It does **not** prove mailboxes exist.
 
 ## Privacy
 

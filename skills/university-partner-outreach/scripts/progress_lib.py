@@ -37,6 +37,7 @@ COMPANY_STATUSES = frozenset(
         "fail-fast",
         "agent-failed",
         "missing-csv",
+        "invalid-csv",
         "dry-run",
         "waiting-org",
     }
@@ -49,6 +50,7 @@ TERMINAL_COMPANY = frozenset(
         "fail-fast",
         "agent-failed",
         "missing-csv",
+        "invalid-csv",
         "dry-run",
     }
 )

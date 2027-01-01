@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Apply a locked email pattern to keepers; write outreach CSV rows.
+"""Apply a locked email pattern to keepers; merge them into the outreach CSV.
+
+Rows already in the output are kept, so each research pass adds to the last. A
+person present in both takes the new row. Use --replace to start the file over.
 
 Drops people without a generatable or override email. Does not invent patterns.
 """
@@ -86,6 +89,11 @@ def main() -> int:
         action="store_true",
         help="Do not generate; keep only rows that already have Email",
     )
+    p.add_argument(
+        "--replace",
+        action="store_true",
+        help="Discard rows already in the output instead of merging with them",
+    )
     args = p.parse_args()
 
     domain = normalize_domain(args.domain)
@@ -131,8 +139,19 @@ def main() -> int:
     # Dedupe by name then email
     seen_names: set[tuple[str, str]] = set()
     seen_emails: set[str] = set()
+    new_names = {(r["First Name"].lower(), r["Last Name"].lower()) for r in out_rows}
+    kept_existing = updated = 0
+    existing: list[dict] = []
+    if args.output.is_file() and not args.replace:
+        for r in load_input(args.output):
+            r = {k: (r.get(k) or "").strip() for k in OUT_FIELDS}
+            if (r["First Name"].lower(), r["Last Name"].lower()) in new_names:
+                updated += 1
+            else:
+                existing.append(r)
+                kept_existing += 1
     final: list[dict] = []
-    for r in out_rows:
+    for r in existing + out_rows:
         nk = (r["First Name"].lower(), r["Last Name"].lower())
         ek = r["Email"].lower()
         if nk in seen_names or ek in seen_emails:
@@ -153,6 +172,8 @@ def main() -> int:
             {
                 "input": len(rows_in),
                 "written": len(final),
+                "kept_existing": kept_existing,
+                "updated": updated,
                 "dropped": dropped,
                 "pattern": args.pattern,
                 "domain": domain,

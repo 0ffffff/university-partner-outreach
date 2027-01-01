@@ -23,6 +23,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from entity_store import (
+    entities_path,
+    file_lock,
     load_entities,
     normalize_org_entity_id,
     org_entity_id_from_text,
@@ -40,8 +42,12 @@ VALID_STATUSES = frozenset(
         "email_fail_fast",
         "agent_failed",
         "missing_csv",
+        "invalid_csv",
     }
 )
+
+# The run broke rather than finishing, so the company still needs researching.
+RETRY_BY_DEFAULT = frozenset({"agent_failed", "missing_csv", "invalid_csv"})
 
 
 def registry_path() -> Path:
@@ -216,6 +222,9 @@ def cmd_filter(args: argparse.Namespace) -> int:
         if entry is None:
             out.append(company)
             continue
+        if entry.get("last_status") in RETRY_BY_DEFAULT:
+            out.append(company)
+            continue
         if args.retry_unsuccessful:
             if entry.get("last_status") == "successful":
                 continue
@@ -386,7 +395,7 @@ def build_parser() -> argparse.ArgumentParser:
     pf.add_argument(
         "--retry-unsuccessful",
         action="store_true",
-        help="Include companies with prior unsuccessful runs (default: skip all prior runs)",
+        help="Also include under_target and email_fail_fast runs (crashed or invalid runs are always included)",
     )
     pf.add_argument("companies", nargs="+", help="Candidate company names")
     pf.set_defaults(func=cmd_filter)
@@ -430,7 +439,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
-    return args.func(args)
+    # One lock for the whole read-modify-write: parallel company runs record here.
+    with file_lock(registry_path()), file_lock(entities_path()):
+        return args.func(args)
 
 
 if __name__ == "__main__":
