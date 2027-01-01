@@ -635,8 +635,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
         init_campaign(
             run_dir,
             run_id="demo-mid-run",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
             jobs=3,
             companies=[
@@ -730,8 +730,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
             run_id="demo-single",
             company="Stripe",
             slug="stripe",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
         )
         patch_company(
@@ -762,7 +762,7 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
             run_id="demo-fail-fast",
             company="Acme Labs",
             slug="acme_labs",
-            org="Stanford SWE Club",
+            org="Bits & Bytes SWE Club",
             target_rows=100,
         )
         patch_company(
@@ -806,8 +806,8 @@ def write_demo(run_dir: Path, scenario: str) -> Path:
         init_campaign(
             run_dir,
             run_id="demo-complete",
-            org="Stanford SWE Club",
-            org_id="stanford-swe",
+            org="Bits & Bytes SWE Club",
+            org_id="bits-bytes",
             target_rows=100,
             jobs=3,
             companies=[(n, s) for n, s, _, _ in names],
