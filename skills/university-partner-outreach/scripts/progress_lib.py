@@ -455,6 +455,9 @@ def patch_company(
         ("final_csv", final_csv),
     ):
         if val is not None:
+            # Watchers run from other folders, so a relative path would not resolve
+            if key.endswith("_csv") and val:
+                val = str(Path(val).expanduser().absolute())
             company[key] = val
     for key, val in (
         ("harvest_raw", harvest_raw),
@@ -549,7 +552,7 @@ def enrich_for_display(run_dir: Path) -> dict[str, Any] | None:
             company = {**company, "rows": rows}
             entry = {**_company_summary(company)}
         companies_out.append({**entry, "detail": company})
-    return {**status, "companies": companies_out}
+    return {**status, "run_dir": str(run_dir), "companies": companies_out}
 
 
 def is_run_terminal(status: dict[str, Any]) -> bool:

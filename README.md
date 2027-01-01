@@ -149,7 +149,7 @@ skills/university-partner-outreach/
     email-accuracy.md      # Pattern discovery + SMTP spotcheck
     examples.md            # Fictional shape / archetype examples
   scripts/
-    progress.py / progress_lib.py  # Run-state + TUI watch (gh run watch style)
+    progress.py / progress_lib.py / progress_tui.py  # Run-state + TUI watch
     track.py               # Telemetry once (not part of progress UI)
     harvest_company_site.py
     harvest_serp_batch.py  # Capped SERP (OUTREACH_SERP_*)
@@ -176,7 +176,11 @@ scripts/
 tests/                     # python3 -m unittest discover tests
 ```
 
-Optional nicer TUI rendering: `pip install rich` (falls back to a stdlib alt-screen redraw if Rich is missing).
+The progress view needs no extra packages. Use ↑/↓ to pick a company and `q` or Ctrl+C to close the view; the agents keep running. It adapts to the window size and respects `NO_COLOR`. Try it with sample data:
+
+```bash
+python3 skills/university-partner-outreach/scripts/progress.py demo mid-run --watch
+```
 
 ## Deterministic scripts (token hygiene)
 

@@ -879,6 +879,9 @@ if [[ "$TUI_MODE" == "inline" ]]; then
   python3 "$PROGRESS_SCRIPT" watch "$PROGRESS_DIR" --exit-status
   WATCH_EC=$?
   set -e
+  if kill -0 "$DISPATCH_PID" 2>/dev/null; then
+    echo "Waiting for the remaining agents…"
+  fi
   wait "$DISPATCH_PID" 2>/dev/null || true
 elif [[ "$TUI_MODE" == "external" ]]; then
   set +e
